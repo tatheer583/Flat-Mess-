@@ -1,0 +1,8 @@
+{
+  "name": "Flat Mess",
+  "description": "Shared weekly menu, daily cooking rota, expense splitting, monthly settlement ledger, and daily group reminders for flatmates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

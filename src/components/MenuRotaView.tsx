@@ -1,0 +1,531 @@
+import { useEffect, useState, type ChangeEvent } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Camera,
+  Check,
+  ChefHat,
+  Plus,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react';
+import { motion } from 'motion/react';
+import { DEFAULT_DAY_IMAGE, resolveDishImageUrl } from '../lib/dishImages';
+import { getDefaultMethodForDish, resolveDishMethod } from '../lib/recipes';
+import type { DayKey, DayMenu, Flatmate, MessState } from '../lib/types';
+import { DishImage } from './DishImage';
+
+interface MenuRotaViewProps {
+  state: MessState;
+  onSaveMenuAndSettings: (patch: {
+    flatName: string;
+    currency: string;
+    rotaStartDate: string;
+    weeklyMenu: DayMenu[];
+    flatmates: Flatmate[];
+  }) => void;
+  onResetToSample: () => void;
+  onUploadDishPhoto: (dayKey: DayKey, file: File) => Promise<void>;
+  onResetDishPhoto: (dayKey: DayKey) => Promise<void> | void;
+  onOpenMethod: (dayKey: DayKey) => void;
+}
+
+export function MenuRotaView({
+  state,
+  onSaveMenuAndSettings,
+  onResetToSample,
+  onUploadDishPhoto,
+  onResetDishPhoto,
+  onOpenMethod,
+}: MenuRotaViewProps) {
+  const [flatName, setFlatName] = useState(state.flatName);
+  const [currency, setCurrency] = useState(state.currency);
+  const [rotaStartDate, setRotaStartDate] = useState(state.rotaStartDate);
+  const [weeklyMenu, setWeeklyMenu] = useState<DayMenu[]>(state.weeklyMenu);
+  const [flatmates, setFlatmates] = useState<Flatmate[]>(state.flatmates);
+
+  const [newName, setNewName] = useState('');
+  const [newPhone, setNewPhone] = useState('');
+  const [memberError, setMemberError] = useState<string | null>(null);
+  const [uploadingDay, setUploadingDay] = useState<DayKey | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  useEffect(() => {
+    setFlatName(state.flatName);
+    setCurrency(state.currency);
+    setRotaStartDate(state.rotaStartDate);
+    setWeeklyMenu(state.weeklyMenu);
+    setFlatmates(state.flatmates);
+  }, [
+    state.flatName,
+    state.currency,
+    state.rotaStartDate,
+    state.weeklyMenu,
+    state.flatmates,
+  ]);
+
+  const handleMenuChange = (
+    index: number,
+    field: 'lunch' | 'dinner',
+    value: string,
+  ) => {
+    setWeeklyMenu((prev) =>
+      prev.map((day, idx) => {
+        if (idx !== index) return day;
+        const updated = { ...day, [field]: value };
+        if (field === 'dinner' && !day.method) {
+          updated.method = getDefaultMethodForDish(value, day.day);
+        }
+        return updated;
+      }),
+    );
+  };
+
+  const handleDayPhotoUpload = async (
+    dayKey: DayKey,
+    e: ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadError(null);
+    setUploadingDay(dayKey);
+    try {
+      await onUploadDishPhoto(dayKey, file);
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Unable to upload dish image.',
+      );
+    } finally {
+      setUploadingDay(null);
+    }
+  };
+
+  const moveFlatmate = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= flatmates.length) return;
+    const copy = [...flatmates];
+    const [item] = copy.splice(index, 1);
+    copy.splice(target, 0, item);
+    setFlatmates(copy);
+  };
+
+  const updateFlatmateField = (
+    id: string,
+    field: 'name' | 'phone',
+    value: string,
+  ) => {
+    setFlatmates((prev) =>
+      prev.map((f) => (f.id === id ? { ...f, [field]: value } : f)),
+    );
+  };
+
+  const removeFlatmate = (id: string) => {
+    if (flatmates.length <= 2) {
+      setMemberError('Keep at least 2 flatmates for the cooking rota.');
+      return;
+    }
+    setMemberError(null);
+    setFlatmates((prev) => prev.filter((f) => f.id !== id));
+  };
+
+  const handleAddFlatmate = () => {
+    const trimmed = newName.trim();
+    if (trimmed.length < 2) {
+      setMemberError('Enter a name (at least 2 characters).');
+      return;
+    }
+    if (flatmates.length >= 8) {
+      setMemberError('Maximum 8 flatmates supported in one rota.');
+      return;
+    }
+    setMemberError(null);
+    const id = `fm-${trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36).slice(-4)}`;
+    const nextList = [...flatmates, { id, name: trimmed, phone: newPhone.trim() }];
+    setFlatmates(nextList);
+    setNewName('');
+    setNewPhone('');
+  };
+
+  const handleSaveAll = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedFlatmates = flatmates
+      .map((f) => ({ ...f, name: f.name.trim(), phone: f.phone.trim() }))
+      .filter((f) => f.name.length > 0);
+
+    if (cleanedFlatmates.length < 2) {
+      setMemberError('Keep at least 2 named flatmates.');
+      return;
+    }
+    setMemberError(null);
+
+    onSaveMenuAndSettings({
+      flatName: flatName.trim() || 'Flat Mess',
+      currency: currency.trim() || 'Rs.',
+      rotaStartDate,
+      weeklyMenu: weeklyMenu.map((d) => ({
+        ...d,
+        lunch: d.lunch.trim() || 'Not set',
+        dinner: d.dinner.trim() || 'Not set',
+        imageUrl: resolveDishImageUrl(d),
+        method: resolveDishMethod(d),
+      })),
+      flatmates: cleanedFlatmates,
+    });
+
+    setSavedNotice(true);
+    window.setTimeout(() => setSavedNotice(false), 2400);
+  };
+
+  return (
+    <form onSubmit={handleSaveAll} className="space-y-8">
+      {/* Header action strip */}
+      <div className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shadow-xs">
+        <div>
+          <h1 className="text-base font-semibold text-stone-900">
+            Weekly Menu &amp; Cook Rotation Order
+          </h1>
+          <p className="text-xs text-stone-500">
+            Customize your 7-day meals, dish pictures, and flatmate turn order
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {confirmReset ? (
+            <div className="inline-flex items-center gap-2 text-xs">
+              <span className="text-stone-600">Restore sample flat data?</span>
+              <button
+                type="button"
+                onClick={() => {
+                  onResetToSample();
+                  setConfirmReset(false);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white font-medium hover:bg-red-700 cursor-pointer"
+              >
+                Confirm reset
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmReset(false)}
+                className="px-2.5 py-1.5 rounded-lg border border-[#E7DEC9] text-stone-700 hover:bg-[#F5EFE1] cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmReset(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-700 text-xs font-medium hover:bg-[#F5EFE1] whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+            >
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Reset sample data</span>
+            </button>
+          )}
+
+          <motion.button
+            type="submit"
+            whileHover={{ scale: 1.015 }}
+            whileTap={{ scale: 0.98 }}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1B4D3E] text-white text-sm font-medium hover:bg-[#143B2F] transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+          >
+            {savedNotice ? (
+              <>
+                <Check className="w-4 h-4" aria-hidden="true" />
+                <span>Saved</span>
+              </>
+            ) : (
+              <span>Save Menu &amp; Order</span>
+            )}
+          </motion.button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        {/* Editable 7-Day Weekly Menu with Dish Photos */}
+        <section className="lg:col-span-7 bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs">
+          <div className="px-6 py-4 border-b border-[#E7DEC9]">
+            <h2 className="text-base font-semibold text-stone-900">
+              7-Day Weekly Mess Menu
+            </h2>
+            <p className="text-xs text-stone-500">
+              Weekdays: Dinner only · Weekend (Sat &amp; Sun): Lunch &amp; Dinner · Upload custom dish pictures anytime
+            </p>
+          </div>
+
+          {uploadError ? (
+            <div
+              role="alert"
+              className="mx-6 mt-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+            >
+              {uploadError}
+            </div>
+          ) : null}
+
+          <div className="divide-y divide-[#E7DEC9]">
+            {weeklyMenu.map((day, idx) => {
+              const resolvedUrl = resolveDishImageUrl(day);
+              const isCustomPhoto =
+                Boolean(day.imageUrl) && day.imageUrl !== DEFAULT_DAY_IMAGE[day.day];
+              return (
+                <div
+                  key={day.day}
+                  className="px-6 py-4 flex flex-col sm:flex-row gap-4 sm:items-center hover:bg-[#F5EFE1]/40 transition-colors"
+                >
+                  <div className="flex items-center gap-3 sm:w-52 shrink-0">
+                    <div className="w-20 h-[60px] rounded-xl overflow-hidden shrink-0 border border-[#E7DEC9] bg-[#F5EFE1]">
+                      <DishImage
+                        src={resolvedUrl}
+                        alt={`${day.label} dish: ${day.dinner}`}
+                        dishTitle={day.dinner}
+                        compact
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="text-sm font-semibold text-stone-900">
+                        {day.label}
+                      </div>
+                      <div className="flex items-center gap-2.5 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => onOpenMethod(day.day)}
+                          aria-label={`Method for ${day.label} ${day.dinner}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#E7DEC9] bg-[#F5EFE1] text-xs font-medium text-[#1B4D3E] hover:bg-[#EFE7D4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <ChefHat className="w-3 h-3" aria-hidden="true" />
+                          <span>Method</span>
+                        </button>
+                        <label className="inline-flex items-center gap-1 text-xs font-medium text-stone-700 hover:text-[#1B4D3E] hover:underline cursor-pointer">
+                          <Camera className="w-3 h-3" aria-hidden="true" />
+                          <span>
+                            {uploadingDay === day.day ? 'Uploading...' : 'Photo'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            disabled={uploadingDay === day.day}
+                            onChange={(e) => handleDayPhotoUpload(day.day, e)}
+                            className="sr-only"
+                            aria-label={`Upload picture for ${day.label}`}
+                          />
+                        </label>
+                        {isCustomPhoto ? (
+                          <button
+                            type="button"
+                            onClick={() => void onResetDishPhoto(day.day)}
+                            className="text-xs text-stone-500 hover:text-stone-800 underline cursor-pointer"
+                          >
+                            Reset
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label
+                        htmlFor={`menu-${day.day}-lunch`}
+                        className="block text-xs text-stone-500"
+                      >
+                        Lunch
+                      </label>
+                      <input
+                        id={`menu-${day.day}-lunch`}
+                        type="text"
+                        value={day.lunch}
+                        onChange={(e) => handleMenuChange(idx, 'lunch', e.target.value)}
+                        className="w-full rounded-lg border border-[#E7DEC9] px-3 py-1.5 text-sm text-stone-900 bg-[#F5EFE1] focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label
+                        htmlFor={`menu-${day.day}-dinner`}
+                        className="block text-xs text-stone-500"
+                      >
+                        Dinner
+                      </label>
+                      <input
+                        id={`menu-${day.day}-dinner`}
+                        type="text"
+                        value={day.dinner}
+                        onChange={(e) => handleMenuChange(idx, 'dinner', e.target.value)}
+                        className="w-full rounded-lg border border-[#E7DEC9] px-3 py-1.5 text-sm text-stone-900 bg-[#F5EFE1] focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Flatmates & Cooking Order */}
+        <section className="lg:col-span-5 bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs">
+          <div className="px-6 py-4 border-b border-[#E7DEC9]">
+            <h2 className="text-base font-semibold text-stone-900">
+              Flatmates &amp; Cooking Order ({flatmates.length})
+            </h2>
+            <p className="text-xs text-stone-500">
+              Round-robin 1 person per day (cooks food, washes plates &amp; cleans kitchen)
+            </p>
+          </div>
+
+          <div className="p-6 space-y-6">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2 space-y-1">
+                <label htmlFor="flat-name-input" className="block text-xs font-medium text-stone-700">
+                  Flat name
+                </label>
+                <input
+                  id="flat-name-input"
+                  type="text"
+                  value={flatName}
+                  onChange={(e) => setFlatName(e.target.value)}
+                  className="w-full rounded-lg border border-[#E7DEC9] px-3 py-1.5 text-sm text-stone-900 bg-[#F5EFE1] focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="currency-select" className="block text-xs font-medium text-stone-700">
+                  Currency
+                </label>
+                <select
+                  id="currency-select"
+                  value={currency}
+                  onChange={(e) => setCurrency(e.target.value)}
+                  className="w-full rounded-lg border border-[#E7DEC9] px-2.5 py-1.5 text-sm text-stone-900 bg-[#F5EFE1] focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
+                >
+                  <option value="Rs.">Rs. (PKR)</option>
+                  <option value="INR">INR</option>
+                  <option value="AED">AED</option>
+                  <option value="$">$ (USD)</option>
+                  <option value="£">£ (GBP)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="rota-start-date" className="block text-xs font-medium text-stone-700">
+                Rotation cycle start date (Cook #1 cooks on this day)
+              </label>
+              <input
+                id="rota-start-date"
+                type="date"
+                value={rotaStartDate}
+                onChange={(e) => setRotaStartDate(e.target.value)}
+                className="w-full rounded-lg border border-[#E7DEC9] px-3 py-1.5 text-sm font-mono tabular-nums text-stone-900 bg-[#F5EFE1] focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
+              />
+            </div>
+
+            <div className="border-t border-[#E7DEC9] pt-4 space-y-2.5">
+              <div className="text-xs font-medium text-stone-700">
+                Rotation sequence
+              </div>
+
+              {memberError ? (
+                <p className="text-xs text-red-700">{memberError}</p>
+              ) : null}
+
+              <div className="divide-y divide-[#E7DEC9] border border-[#E7DEC9] rounded-xl overflow-hidden">
+                {flatmates.map((f, index) => (
+                  <div
+                    key={f.id}
+                    className="px-3 py-2.5 flex items-center gap-2 bg-[#FFFDF9]"
+                  >
+                    <span className="w-5 text-xs font-mono tabular-nums text-stone-400 shrink-0">
+                      {index + 1}.
+                    </span>
+
+                    <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        aria-label={`Flatmate ${index + 1} name`}
+                        value={f.name}
+                        onChange={(e) => updateFlatmateField(f.id, 'name', e.target.value)}
+                        className="w-full rounded border border-[#E7DEC9] px-2.5 py-1 text-sm font-medium text-stone-900 bg-[#F5EFE1] focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
+                      />
+                      <input
+                        type="tel"
+                        aria-label={`${f.name} WhatsApp number`}
+                        placeholder="WhatsApp (optional)"
+                        value={f.phone}
+                        onChange={(e) => updateFlatmateField(f.id, 'phone', e.target.value)}
+                        className="w-full rounded border border-[#E7DEC9] px-2.5 py-1 text-xs font-mono text-stone-700 bg-[#F5EFE1] focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={index === 0}
+                        onClick={() => moveFlatmate(index, -1)}
+                        aria-label={`Move ${f.name} up`}
+                        className="p-1.5 rounded text-stone-500 hover:text-stone-900 hover:bg-[#F5EFE1] disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={index === flatmates.length - 1}
+                        onClick={() => moveFlatmate(index, 1)}
+                        aria-label={`Move ${f.name} down`}
+                        className="p-1.5 rounded text-stone-500 hover:text-stone-900 hover:bg-[#F5EFE1] disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeFlatmate(f.id)}
+                        aria-label={`Remove ${f.name}`}
+                        className="p-1.5 rounded text-stone-500 hover:text-red-700 hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Add Flatmate Row */}
+            <div className="pt-2 border-t border-[#E7DEC9] space-y-2">
+              <span className="block text-xs font-medium text-stone-700">
+                Add flatmate to rota
+              </span>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  aria-label="New flatmate name"
+                  placeholder="Name (e.g. Tariq)"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  className="flex-1 rounded-lg border border-[#E7DEC9] px-3 py-1.5 text-sm text-stone-900 bg-[#F5EFE1] focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
+                />
+                <input
+                  type="tel"
+                  aria-label="New flatmate WhatsApp number"
+                  placeholder="+92300..."
+                  value={newPhone}
+                  onChange={(e) => setNewPhone(e.target.value)}
+                  className="sm:w-36 rounded-lg border border-[#E7DEC9] px-3 py-1.5 text-xs font-mono text-stone-700 bg-[#F5EFE1] focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddFlatmate}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-800 text-sm font-medium hover:bg-[#F5EFE1] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  <span>Add</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </form>
+  );
+}
