@@ -1,42 +1,128 @@
 # Flat Mess
 
-A flat-household management app for the daily menu and cooking rota, shared
-expenses, monthly settlements, reminders, and an optional AI cooking/budget
-assistant.
+**A shared home for your flat's menu, cooking rota, expenses, and reminders.**
+
+Flat Mess helps roommates stay in sync about who's cooking, what's on the
+menu, and how shared costs add up. It combines a daily dashboard with a
+rotating cook schedule, expense splitting, monthly settlements, and optional
+AI and WhatsApp integrations.
+
+## Features
+
+- **Today dashboard** — See today's cook, lunch and dinner, and kitchen duties
+  at a glance.
+- **Menu and rota** — Plan a seven-day menu, follow the rotating cook
+  schedule, and handle date-specific cook changes.
+- **Shared expenses** — Record and categorize purchases, choose who paid and
+  who shares each cost, and keep a running household ledger.
+- **Monthly summaries** — Review spending, budget progress, per-person
+  balances, and suggested settlements.
+- **Reminders** — Prepare or schedule cooking-day messages, with optional
+  WhatsApp Cloud API delivery.
+- **Mess Assistant** — Ask the optional Gemini-powered assistant for cooking
+  ideas or budget insights grounded in your household's menu and expenses.
+- **Sign-in and sync** — Sign in with Google to synchronize a household
+  workspace with Firebase. Local mode is also available.
+- **Dish guidance** — Browse cooking methods and step-by-step recipes for
+  dishes in the menu.
+
+## Technology
+
+- React 19, TypeScript, and Vite
+- Express server for the app API and local development
+- Firebase Authentication and Cloud Firestore for signed-in workspaces
+- Optional Google Gemini and WhatsApp Cloud API integrations
 
 ## Requirements
 
 - Node.js 22.12 or newer
 - npm
 
-## Run locally
+## Get started
 
-```powershell
+Install dependencies and start the app:
+
+```sh
 npm install
-Copy-Item .env.example .env
 npm run dev
 ```
 
-Open the local URL printed by the server (usually `http://localhost:3000`).
-The app's core menu, rota, and expense features work without external API keys.
-Set `GEMINI_API_KEY` in your private `.env` file to enable the assistant.
-WhatsApp Cloud API credentials are optional and only needed for direct message
-delivery.
+Open the local address printed in the terminal (usually
+[`http://localhost:3000`](http://localhost:3000)).
 
-The local server stores its state under `.data/`. Signed-in workspace data is
-also synchronized to the configured Firebase project. Do not commit `.env` or
-put private API credentials in frontend code.
+The menu, rota, expenses, and local API work without AI or WhatsApp credentials.
+The server saves local data under `.data/`; signed-in workspace data is
+synchronized with Firebase.
 
-## Validate and build
+## Configuration
+
+### Firebase (Google sign-in and cloud sync)
+
+The Firebase web-app configuration is read from
+[`firebase-applet-config.json`](./firebase-applet-config.json). To use Google
+sign-in and cloud sync in your own Firebase project:
+
+1. Replace the web-app configuration with your Firebase project's values.
+2. Enable Google as a sign-in provider in Firebase Authentication.
+3. Create or select a Cloud Firestore database and deploy
+   [`firestore.rules`](./firestore.rules).
+4. Add the URL you use to Firebase Authentication's authorized domains.
+
+Firebase web configuration identifies the project; enforce access with
+Authentication and Firestore Security Rules. Never put service-account
+credentials or other private server secrets in frontend files.
+
+### Optional integrations
+
+Copy `.env.example` to `.env` if you want to configure integrations locally.
+For PowerShell:
 
 ```powershell
+Copy-Item .env.example .env
+```
+
+For macOS/Linux:
+
+```sh
+cp .env.example .env
+```
+
+Set these only when you need the related feature:
+
+| Variable | Purpose |
+| --- | --- |
+| `GEMINI_API_KEY` | Enables the Mess Assistant. Keep the key in the server-side `.env` file or deployment secret manager. |
+| `WHATSAPP_ACCESS_TOKEN` | Optional WhatsApp Business Cloud API token for direct reminders. |
+| `WHATSAPP_PHONE_NUMBER_ID` | Phone number ID associated with the WhatsApp token. |
+| `APP_URL` | Optional public URL for the deployed app. |
+
+Never commit `.env` or paste private API credentials into client-side code.
+
+## Development
+
+```sh
+npm run dev
 npm run lint
 npm test
 npm run build
 ```
 
+- `npm run dev` starts the Express API and Vite development server.
+- `npm run lint` runs the TypeScript check.
+- `npm test` runs the unit test suite.
+- `npm run build` creates the production frontend in `dist/`.
+- `npm start` serves the production build when `NODE_ENV=production`.
+
 ## Production
 
-Build the frontend with `npm run build`, then run `npm start` with
-`NODE_ENV=production` and the required environment variables configured in the
-deployment platform's secret manager.
+Build the project, then start the server with Node.js 22.12 or newer:
+
+```sh
+npm run build
+npm start
+```
+
+Set `NODE_ENV=production` and configure any required integration variables in
+your hosting provider's environment or secret manager. Persist `.data/` if you
+use the local server store; signed-in cloud workspaces require Firebase to be
+configured and accessible.
