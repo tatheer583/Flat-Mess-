@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile stored strictly under the owner's private document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Verified user email."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "User display name."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "FlatWorkspace": {
+      "title": "FlatWorkspace",
+      "description": "Flat mess configuration including menu, flatmates, rota anchor, monthly budget limit, and reminder schedule.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase UID of the workspace owner."
+        },
+        "flatName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of the flat mess."
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10,
+          "description": "Currency symbol or code."
+        },
+        "monthlyBudgetLimit": {
+          "type": "number",
+          "description": "Predefined monthly expense budget limit."
+        },
+        "rotaStartDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10,
+          "description": "Cycle anchor date (YYYY-MM-DD)."
+        },
+        "flatmates": {
+          "type": "array",
+          "description": "Bounded list of up to 8 flatmates in cooking rotation."
+        },
+        "weeklyMenu": {
+          "type": "array",
+          "description": "7-day Monday to Sunday lunch and dinner menu including dish imageUrl and complete cooking method (prep/cook time, required ingredients, and step-by-step instructions)."
+        },
+        "cookOverrides": {
+          "type": "object",
+          "description": "Date-keyed manual cook swaps."
+        },
+        "reminderConfig": {
+          "type": "object",
+          "description": "Morning and afternoon automated reminder settings."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "flatName",
+        "currency",
+        "monthlyBudgetLimit",
+        "rotaStartDate",
+        "flatmates",
+        "weeklyMenu",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExpenseRecord": {
+      "title": "ExpenseRecord",
+      "description": "Individual mess expense entry inside a flat workspace.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "amount": {
+          "type": "number"
+        },
+        "paidById": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Groceries",
+            "Meat & Poultry",
+            "Vegetables",
+            "Dairy & Bread",
+            "Spices & Oil",
+            "Gas & Utilities",
+            "Other"
+          ],
+          "maxLength": 40
+        },
+        "splitBetweenIds": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "date",
+        "amount",
+        "paidById",
+        "description",
+        "category",
+        "splitBetweenIds",
+        "createdAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Multi-turn Gemini assistant chat history message scoped to a flat workspace.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "model"],
+          "maxLength": 10
+        },
+        "assistantRole": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "role", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile isolated to the authenticated user."
+    },
+    "/flats/{flatId}": {
+      "schema": { "$ref": "#/entities/FlatWorkspace" },
+      "description": "Flat mess workspace owned by the authenticated user."
+    },
+    "/flats/{flatId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseRecord" },
+      "description": "Expenses belonging to a flat workspace."
+    },
+    "/flats/{flatId}/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Gemini chatbot conversation history for a flat workspace."
+    }
+  }
+}

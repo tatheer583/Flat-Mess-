@@ -1,0 +1,532 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { addDaysIso, diffDaysIso, getDayKeyFromIso, shiftMonthKey } from './dates';
+import { getCookForDate, getSevenDayRota } from './rota';
+import {
+  calculateMonthlySummary,
+  computeSettlements,
+  evaluateMonthlyBudget,
+  splitAmountExactCents,
+  validateExpenseInput,
+} from './expenses';
+import {
+  formatDailyWhatsAppMessage,
+  formatMonthlyWhatsAppMessage,
+  formatPersonalCookAlert,
+} from './messages';
+import { getDueReminderSlots } from './scheduler';
+import { createInitialMessState, DEFAULT_FLATMATES, DEFAULT_WEEKLY_MENU } from './seed';
+import type { Expense } from './types';
+
+test('ISO date arithmetic works cleanly across month and leap boundaries', () => {
+  assert.equal(addDaysIso('2026-02-28', 1), '2026-03-01');
+  assert.equal(addDaysIso('2024-02-28', 1), '2024-02-29');
+  assert.equal(diffDaysIso('2026-03-01', '2026-03-08'), 7);
+  assert.equal(diffDaysIso('2026-03-08', '2026-03-01'), -7);
+  assert.equal(getDayKeyFromIso('2026-03-02'), 'mon');
+  assert.equal(shiftMonthKey('2026-01', -1), '2025-12');
+});
+
+test('cook rota cycles deterministically forward, backward, and with overrides', () => {
+  const start = '2026-03-01';
+  // Day 0 => Saqlain, Day 1 => Waqar, Day 5 => Saqlain again
+  assert.equal(getCookForDate(DEFAULT_FLATMATES, start, '2026-03-01').cook?.name, 'Saqlain');
+  assert.equal(getCookForDate(DEFAULT_FLATMATES, start, '2026-03-02').cook?.name, 'Waqar');
+  assert.equal(getCookForDate(DEFAULT_FLATMATES, start, '2026-03-06').cook?.name, 'Saqlain');
+  // Negative offset wraps cleanly
+  assert.equal(getCookForDate(DEFAULT_FLATMATES, start, '2026-02-28').cook?.name, 'Akram');
+
+  // Override takes precedence
+  const overridden = getCookForDate(DEFAULT_FLATMATES, start, '2026-03-02', {
+    '2026-03-02': 'fm-tatheer',
+  });
+  assert.equal(overridden.cook?.name, 'Tatheer');
+  assert.equal(overridden.isOverride, true);
+});
+
+test('seven-day rota links today and tomorrow menus accurately', () => {
+  const rota = getSevenDayRota(
+    DEFAULT_FLATMATES,
+    '2026-03-02', // Monday
+    '2026-03-02',
+    DEFAULT_WEEKLY_MENU,
+  );
+  assert.equal(rota.length, 7);
+  assert.equal(rota[0].isToday, true);
+  assert.equal(rota[0].weekdayName, 'Monday');
+  assert.equal(rota[0].cook?.name, 'Saqlain');
+  assert.equal(rota[0].lunch, 'Off (Dinner only)');
+  assert.equal(rota[0].dinner, 'Daal');
+  assert.equal(rota[1].isTomorrow, true);
+  assert.equal(rota[1].cook?.name, 'Waqar');
+  assert.equal(rota[1].dinner, 'Sabzi Pindi');
+  assert.equal(rota[5].dinner, 'Karahi');
+  assert.equal(rota[6].dinner, 'Biryani');
+});
+
+test('expense validation rejects missing or invalid fields', () => {
+  const invalid = validateExpenseInput({
+    date: '',
+    amount: '0',
+    paidById: '',
+    description: 'a',
+    splitBetweenIds: [],
+  });
+  assert.equal(invalid.valid, false);
+  assert.ok(invalid.errors.date);
+  assert.ok(invalid.errors.amount);
+  assert.ok(invalid.errors.paidById);
+  assert.ok(invalid.errors.description);
+  assert.ok(invalid.errors.splitBetweenIds);
+
+  const valid = validateExpenseInput({
+    date: '2026-03-10',
+    amount: '1450',
+    paidById: 'fm-saqlain',
+    description: 'Chicken & spices',
+    splitBetweenIds: ['fm-saqlain', 'fm-waqar'],
+  });
+  assert.equal(valid.valid, true);
+  assert.equal(valid.parsedAmount, 1450);
+});
+
+test('exact split and minimum-transfer settlement math conserve totals', () => {
+  // 100 split 3 ways => 33.34 + 33.33 + 33.33 = 100.00
+  const shares = splitAmountExactCents(100, 3);
+  assert.deepEqual(shares, [3334, 3333, 3333]);
+  assert.equal(shares.reduce((a, b) => a + b, 0), 10000);
+
+  const flatmates = DEFAULT_FLATMATES.slice(0, 4); // 4 flatmates
+  const expenses: Expense[] = [
+    {
+      id: 'e1',
+      date: '2026-03-05',
+      amount: 2000,
+      paidById: 'fm-saqlain',
+      description: 'Groceries',
+      category: 'Groceries',
+      splitBetweenIds: flatmates.map((f) => f.id),
+      createdAt: '2026-03-05T10:00:00Z',
+    },
+    {
+      id: 'e2',
+      date: '2026-03-06',
+      amount: 600,
+      paidById: 'fm-waqar',
+      description: 'Tea & milk (3 members)',
+      category: 'Dairy & Bread',
+      splitBetweenIds: ['fm-saqlain', 'fm-waqar', 'fm-imran'],
+      createdAt: '2026-03-06T10:00:00Z',
+    },
+  ];
+
+  const summary = calculateMonthlySummary(expenses, flatmates, '2026-03');
+  assert.equal(summary.totalSpent, 2600);
+  assert.equal(summary.entryCount, 2);
+  assert.equal(summary.activeDays, 2);
+
+  // Sum of net balances must equal 0
+  const netSum = summary.perPerson.reduce((acc, p) => acc + p.netBalance, 0);
+  assert.equal(Math.round(netSum * 100), 0);
+
+  // Settlements should sum to 1300 all going to Saqlain
+  const transferSum = summary.settlements.reduce((acc, t) => acc + t.amount, 0);
+  assert.equal(transferSum, 1300);
+  assert.equal(summary.settlements.length, 3);
+  assert.ok(summary.settlements.every((t) => t.toName === 'Saqlain'));
+});
+
+test('computeSettlements simplifies multi-creditor debts in minimum transfers', () => {
+  const transfers = computeSettlements([
+    { id: '1', name: 'A', netBalance: 500 },
+    { id: '2', name: 'B', netBalance: 300 },
+    { id: '3', name: 'C', netBalance: -600 },
+    { id: '4', name: 'D', netBalance: -200 },
+  ]);
+  assert.equal(transfers.length, 3);
+  assert.equal(transfers.reduce((acc, t) => acc + t.amount, 0), 800);
+});
+
+test('WhatsApp daily, personal cooking-day, and monthly formatters include required details', () => {
+  const daily = formatDailyWhatsAppMessage({
+    flatName: 'Flat 4B Mess',
+    date: '2026-03-02',
+    cookName: 'Saqlain',
+    tomorrowCookName: 'Waqar',
+    lunch: 'Off (Dinner only)',
+    dinner: 'Daal',
+    includeTomorrow: true,
+  });
+  assert.match(daily, /Cook today: \*Saqlain\*/);
+  assert.match(daily, /wash plates & kitchen cleanup/i);
+  assert.match(daily, /Lunch: Off \(Dinner only\)/);
+  assert.match(daily, /Dinner: Daal/);
+  assert.match(daily, /Tomorrow's cook: Waqar/);
+
+  const morningPersonal = formatPersonalCookAlert({
+    flatName: 'Flat 4B Mess',
+    date: '2026-03-02',
+    cookName: 'Saqlain',
+    lunch: 'Off (Dinner only)',
+    dinner: 'Daal',
+    slot: 'morning',
+    timeLabel: '9:00 AM',
+  });
+  assert.match(morningPersonal, /today is your cooking day/i);
+  assert.match(morningPersonal, /wash plates & kitchen cleanup/i);
+  assert.match(morningPersonal, /9:00 AM/);
+  assert.match(morningPersonal, /Dinner: Daal/);
+
+  const afternoonPersonal = formatPersonalCookAlert({
+    flatName: 'Flat 4B Mess',
+    date: '2026-03-02',
+    cookName: 'Saqlain',
+    lunch: 'Off (Dinner only)',
+    dinner: 'Daal',
+    slot: 'afternoon',
+    timeLabel: '4:00 PM',
+  });
+  assert.match(afternoonPersonal, /today is your cooking day/i);
+  assert.match(afternoonPersonal, /4:00 PM/);
+  assert.match(afternoonPersonal, /Dinner tonight: Daal/);
+
+  const summary = calculateMonthlySummary([], DEFAULT_FLATMATES, '2026-03');
+  const monthly = formatMonthlyWhatsAppMessage({
+    flatName: 'Flat 4B Mess',
+    monthKey: '2026-03',
+    currency: 'Rs.',
+    summary,
+  });
+  assert.match(monthly, /March 2026 Mess Summary/);
+  assert.match(monthly, /All balances are settled/);
+});
+
+test('scheduler fires morning (9:00 AM) and afternoon (4:00 PM) slots once per day in timezone', () => {
+  const base = createInitialMessState('2026-11-21');
+  base.reminderLogs = [];
+  base.reminderConfig.timezone = 'Asia/Karachi'; // UTC+5
+
+  // 08:30 PKT (03:30 UTC) => neither due
+  const early = getDueReminderSlots(base, new Date('2026-11-21T03:30:00Z'));
+  assert.equal(early.length, 0);
+
+  // 09:05 PKT (04:05 UTC) => morning due
+  const morningOnly = getDueReminderSlots(base, new Date('2026-11-21T04:05:00Z'));
+  assert.deepEqual(
+    morningOnly.map((s) => s.slot),
+    ['morning'],
+  );
+
+  // 16:15 PKT (11:15 UTC) with morning already logged => only afternoon due
+  const afternoonOnly = getDueReminderSlots(
+    {
+      ...base,
+      reminderLogs: [
+        {
+          id: 'r1',
+          date: '2026-11-21',
+          sentAt: '2026-11-21T04:00:00Z',
+          cookName: 'Usman',
+          slot: 'morning',
+          message: 'Morning alert',
+          channel: 'WhatsApp Bot',
+        },
+      ],
+    },
+    new Date('2026-11-21T11:15:00Z'),
+  );
+  assert.deepEqual(
+    afternoonOnly.map((s) => s.slot),
+    ['afternoon'],
+  );
+
+  // Both logged => nothing due
+  const noneDue = getDueReminderSlots(
+    {
+      ...base,
+      reminderLogs: [
+        {
+          id: 'r1',
+          date: '2026-11-21',
+          sentAt: '2026-11-21T04:00:00Z',
+          cookName: 'Usman',
+          slot: 'morning',
+          message: 'Morning alert',
+          channel: 'WhatsApp Bot',
+        },
+        {
+          id: 'r2',
+          date: '2026-11-21',
+          sentAt: '2026-11-21T11:00:00Z',
+          cookName: 'Usman',
+          slot: 'afternoon',
+          message: 'Afternoon alert',
+          channel: 'WhatsApp Bot',
+        },
+      ],
+    },
+    new Date('2026-11-21T12:00:00Z'),
+  );
+  assert.equal(noneDue.length, 0);
+});
+
+test('evaluateMonthlyBudget detects within, approaching, and exceeded states accurately', () => {
+  const within = evaluateMonthlyBudget(9000, 15000);
+  assert.equal(within.status, 'within');
+  assert.equal(within.percentUsed, 60);
+  assert.equal(within.remaining, 6000);
+  assert.equal(within.overBy, 0);
+
+  const approaching = evaluateMonthlyBudget(13200, 15000);
+  assert.equal(approaching.status, 'approaching');
+  assert.equal(approaching.percentUsed, 88);
+  assert.equal(approaching.remaining, 1800);
+  assert.equal(approaching.overBy, 0);
+
+  const exceeded = evaluateMonthlyBudget(16450, 15000);
+  assert.equal(exceeded.status, 'exceeded');
+  assert.equal(exceeded.percentUsed, 110);
+  assert.equal(exceeded.barWidthPercent, 100);
+  assert.equal(exceeded.remaining, 0);
+  assert.equal(exceeded.overBy, 1450);
+
+  const zeroLimit = evaluateMonthlyBudget(500, 0);
+  assert.equal(zeroLimit.status, 'exceeded');
+  assert.equal(zeroLimit.overBy, 500);
+});
+
+test('resolveDishMethod provides complete products and steps for every menu dish and supports custom edits', async () => {
+  const { formatMethodForWhatsApp, getDefaultMethodForDish, resolveDishMethod } = await import('./recipes');
+
+  // Every day of the default 7-day menu must include required products and cooking steps
+  for (const day of DEFAULT_WEEKLY_MENU) {
+    const method = resolveDishMethod(day);
+    assert.ok(method.ingredients.length >= 6, `${day.label} should have at least 6 required products`);
+    assert.ok(method.steps.length >= 5, `${day.label} should have at least 5 cooking steps`);
+    assert.ok(method.prepTime.length > 0);
+    assert.ok(method.cookTime.length > 0);
+  }
+
+  // Custom dish matching & unknown dish template
+  const biryaniMethod = getDefaultMethodForDish('Sindhi Biryani', 'tue');
+  assert.ok(biryaniMethod.ingredients.some((i) => /rice/i.test(i.item)));
+
+  const customTemplate = getDefaultMethodForDish('Nihari', 'tue');
+  assert.ok(customTemplate.ingredients[0].item.includes('Nihari'));
+  assert.ok(customTemplate.steps.length >= 4);
+
+  // Explicit custom method overrides default
+  const customSaved = resolveDishMethod({
+    day: 'mon',
+    lunch: 'Off (Dinner only)',
+    dinner: 'Daal',
+    method: {
+      prepTime: '10 mins',
+      cookTime: '20 mins',
+      difficulty: 'Easy',
+      servingsNote: '5 flatmates',
+      ingredients: [{ id: 'x1', item: 'Yellow Moong Daal', quantity: '400g' }],
+      steps: ['Boil lentils with garlic and turmeric.'],
+    },
+  });
+  assert.equal(customSaved.ingredients[0].item, 'Yellow Moong Daal');
+
+  const formatted = formatMethodForWhatsApp({
+    dishTitle: 'Karahi',
+    weekdayName: 'Saturday',
+    method: resolveDishMethod(DEFAULT_WEEKLY_MENU[5]),
+  });
+  assert.match(formatted, /\*Karahi — Saturday Cooking Method\*/);
+  assert.match(formatted, /\*Required Products:\*/);
+  assert.match(formatted, /\*Cooking Method:\*/);
+});
+
+test('buildExpenseChartSeries aggregates daily, weekly, and monthly buckets accurately', async () => {
+  const { buildExpenseChartSeries } = await import('./expenseChart');
+  const expenses: Expense[] = [
+    {
+      id: 'g1',
+      date: '2026-10-15',
+      amount: 3000,
+      paidById: 'fm-saqlain',
+      description: 'October bulk rice',
+      category: 'Groceries',
+      splitBetweenIds: ['fm-saqlain', 'fm-waqar'],
+      createdAt: '2026-10-15T10:00:00Z',
+    },
+    {
+      id: 'g2',
+      date: '2026-11-18',
+      amount: 1200,
+      paidById: 'fm-waqar',
+      description: 'Chicken',
+      category: 'Meat & Poultry',
+      splitBetweenIds: ['fm-saqlain', 'fm-waqar'],
+      createdAt: '2026-11-18T10:00:00Z',
+    },
+    {
+      id: 'g3',
+      date: '2026-11-23',
+      amount: 800,
+      paidById: 'fm-imran',
+      description: 'Vegetables',
+      category: 'Vegetables',
+      splitBetweenIds: ['fm-saqlain', 'fm-waqar'],
+      createdAt: '2026-11-23T10:00:00Z',
+    },
+    {
+      id: 'g4',
+      date: '2026-11-23',
+      amount: 450,
+      paidById: 'fm-imran',
+      description: 'Yogurt & rotis',
+      category: 'Dairy & Bread',
+      splitBetweenIds: ['fm-saqlain', 'fm-waqar'],
+      createdAt: '2026-11-23T11:00:00Z',
+    },
+  ];
+
+  // Daily: 30 buckets in Nov 2026, day 23 = 1250
+  const daily = buildExpenseChartSeries({
+    expenses,
+    granularity: 'daily',
+    referenceMonth: '2026-11',
+    todayIso: '2026-11-23',
+  });
+  assert.equal(daily.points.length, 30);
+  assert.equal(daily.totalSpent, 2450);
+  assert.equal(daily.activeBucketCount, 2);
+  const nov23 = daily.points.find((p) => p.key === '2026-11-23');
+  assert.equal(nov23?.total, 1250);
+  assert.equal(nov23?.entryCount, 2);
+  assert.equal(nov23?.isCurrent, true);
+  assert.equal(daily.peakPoint?.key, '2026-11-23');
+
+  // Weekly: 8 rolling weeks ending with 2026-11-23 week
+  const weekly = buildExpenseChartSeries({
+    expenses,
+    granularity: 'weekly',
+    referenceMonth: '2026-11',
+    todayIso: '2026-11-23',
+  });
+  assert.equal(weekly.points.length, 8);
+  assert.equal(weekly.totalSpent, 5450);
+  assert.equal(weekly.points[7].total, 1250);
+  assert.equal(weekly.points[7].isCurrent, true);
+
+  // Monthly: 6 months ending 2026-11 (Jun..Nov 2026)
+  const monthly = buildExpenseChartSeries({
+    expenses,
+    granularity: 'monthly',
+    referenceMonth: '2026-11',
+    todayIso: '2026-11-23',
+  });
+  assert.equal(monthly.points.length, 6);
+  assert.equal(monthly.totalSpent, 5450);
+  assert.equal(monthly.points[4].key, '2026-10');
+  assert.equal(monthly.points[4].total, 3000);
+  assert.equal(monthly.points[5].key, '2026-11');
+  assert.equal(monthly.points[5].total, 2450);
+
+  // Historical month weekly buckets + empty series safety
+  const octWeekly = buildExpenseChartSeries({
+    expenses,
+    granularity: 'weekly',
+    referenceMonth: '2026-10',
+    todayIso: '2026-11-23',
+  });
+  assert.ok(octWeekly.points.length >= 4 && octWeekly.points.length <= 6);
+  assert.equal(octWeekly.totalSpent, 3000);
+
+  const emptyDaily = buildExpenseChartSeries({
+    expenses: [],
+    granularity: 'daily',
+    referenceMonth: '2026-02',
+    todayIso: '2026-11-23',
+  });
+  assert.equal(emptyDaily.points.length, 28);
+  assert.equal(emptyDaily.totalSpent, 0);
+  assert.equal(emptyDaily.peakPoint, null);
+});
+
+test('resolveDishImageUrl matches dishes by keyword and preserves custom URLs', async () => {
+  const { DISH_IMAGE_PATHS, resolveDishImageUrl } = await import('./dishImages');
+  assert.equal(
+    resolveDishImageUrl({ day: 'mon', lunch: 'Off', dinner: 'Chicken Biryani' }),
+    DISH_IMAGE_PATHS.biryani,
+  );
+  assert.equal(
+    resolveDishImageUrl({ day: 'tue', lunch: 'Off', dinner: 'Beef Karahi' }),
+    DISH_IMAGE_PATHS.karahi,
+  );
+  assert.equal(
+    resolveDishImageUrl({
+      day: 'wed',
+      lunch: 'Off',
+      dinner: 'Palak Sabzi',
+      imageUrl: '/api/uploads/custom-dish.jpg',
+    }),
+    '/api/uploads/custom-dish.jpg',
+  );
+});
+
+test('assistant helpers normalize multi-turn history, enrich context, and classify Gemini errors', async () => {
+  const { buildMessAssistantPrompt, extractGeminiApiError, normalizeChatHistory } =
+    await import('./assistant');
+
+  // Drops leading model turn, merges consecutive user turns, and keeps alternating turns
+  const turns = normalizeChatHistory(
+    [
+      { role: 'model', text: 'Stray model greeting' },
+      { role: 'user', text: 'Hi' },
+      { role: 'user', text: 'Who cooks today?' },
+      { role: 'model', text: 'Saqlain cooks today.' },
+    ],
+    'What is for dinner?',
+  );
+  assert.equal(turns.length, 3);
+  assert.equal(turns[0].role, 'user');
+  assert.match(turns[0].parts[0].text, /Hi\n\nWho cooks today\?/);
+  assert.equal(turns[1].role, 'model');
+  assert.equal(turns[2].role, 'user');
+  assert.equal(turns[2].parts[0].text, 'What is for dinner?');
+
+  const state = createInitialMessState('2026-11-23');
+  const chefPrompt = buildMessAssistantPrompt({
+    state,
+    todayIso: '2026-11-23',
+    role: 'chef',
+  });
+  assert.match(chefPrompt, /Flat Mess Chef & Duty Planner/);
+  assert.match(chefPrompt, /STRICT SCOPE RULE:/);
+  assert.match(chefPrompt, /Upcoming 7-Day Rota & Menu:/);
+  assert.match(chefPrompt, /Complete Weekly Dish Methods & Required Products:/);
+  assert.match(chefPrompt, /Karahi/);
+
+  const budgetPrompt = buildMessAssistantPrompt({
+    state,
+    todayIso: '2026-11-23',
+    role: 'budget',
+  });
+  assert.match(budgetPrompt, /Budget & Expense Advisor/);
+  assert.match(budgetPrompt, /Per-Person Balances:/);
+  assert.match(budgetPrompt, /Current Settlements:/);
+
+  const billingErr = extractGeminiApiError(
+    Object.assign(
+      new Error(
+        JSON.stringify({
+          error: {
+            code: 403,
+            message: 'The Gemini API free tier is not available for this project.',
+            status: 'PERMISSION_DENIED',
+          },
+        }),
+      ),
+      { status: 403 },
+    ),
+  );
+  assert.equal(billingErr.status, 403);
+  assert.equal(billingErr.code, 'BILLING_REQUIRED');
+  assert.match(billingErr.message, /Settings > Secrets/);
+});
