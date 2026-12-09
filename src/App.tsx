@@ -644,7 +644,7 @@ export default function App() {
       <div className="min-h-screen bg-[#FBF6EB] text-stone-900 flex flex-col">
         {/* Strict 3-Zone Top Bar */}
         <header className="bg-[#FFFDF9]/95 backdrop-blur-xs border-b border-[#E7DEC9] sticky top-0 z-30">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-8">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3 sm:gap-8">
             <button
               type="button"
               onClick={() => setActiveTab('today')}
@@ -690,26 +690,31 @@ export default function App() {
                   type="button"
                   disabled={authBusy}
                   onClick={() => void handleSignOut()}
-                  title={`Signed in as ${user.email || user.displayName || 'Flatmate'} — click to sign out`}
-                  aria-label="Sign out of cloud sync"
+                  title={`Live cloud sync active (${user.email || user.displayName || 'Flatmate'}) — tap to sign out`}
+                  aria-label="Live cloud sync active — sign out"
                   className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-700 text-xs font-medium hover:bg-[#F5EFE1] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                 >
-                  <LogOut className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
+                  <span
+                    className="w-2 h-2 rounded-full bg-[#1B4D3E] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="sm:hidden">Live</span>
                   <span className="hidden sm:inline max-w-[96px] truncate">
                     {user.displayName?.split(' ')[0] || 'Synced'}
                   </span>
+                  <LogOut className="w-3.5 h-3.5 text-stone-500" aria-hidden="true" />
                 </button>
               ) : (
                 <button
                   type="button"
                   disabled={authBusy}
                   onClick={() => void handleSignIn()}
-                  title="Sign in with Google to sync your flat workspace in the cloud"
-                  aria-label="Sign in with Google"
+                  title="Sign in with Google to sync live across all flatmates' phones"
+                  aria-label="Sign in with Google for live sync"
                   className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-700 text-xs font-medium hover:bg-[#F5EFE1] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                 >
                   <LogIn className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
-                  <span className="hidden sm:inline">Sign in</span>
+                  <span>Sync</span>
                 </button>
               )}
 
