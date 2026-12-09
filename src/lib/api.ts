@@ -57,7 +57,7 @@ function isStaticHostFallback(res: Response): boolean {
   return !res.ok && !isJsonResponse(res) && (res.status === 404 || res.status === 405);
 }
 
-function saveLocalCache(state: MessState): void {
+export function saveLocalCache(state: MessState): void {
   try {
     window.localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(state));
   } catch {

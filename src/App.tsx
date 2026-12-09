@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
-import { LogIn, LogOut, Plus, X } from 'lucide-react';
+import { LogIn, LogOut, Plus, RefreshCw, X } from 'lucide-react';
 import { MotionConfig, motion } from 'motion/react';
 import { DishMethodModal } from './components/DishMethodModal';
 import { ExpensesView } from './components/ExpensesView';
@@ -21,13 +23,18 @@ import {
   logReminderDispatchApi,
   readLocalCache,
   resetMessStateApi,
+  saveLocalCache,
   updateExpenseApi,
   updateMessState,
   uploadDishImageApi,
 } from './lib/api';
 import { getTodayIso } from './lib/dates';
 import { DEFAULT_DAY_IMAGE } from './lib/dishImages';
-import { auth, googleAuthProvider } from './lib/firebase';
+import {
+  auth,
+  formatAuthErrorMessage,
+  googleAuthProvider,
+} from './lib/firebase';
 import {
   addChatMessageInFirestore,
   addExpenseInFirestore,
@@ -61,6 +68,8 @@ const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'month', label: 'Month' },
   { id: 'reminders', label: 'Reminders' },
 ];
+
+declare const __APP_BUILD_ID__: string | undefined;
 
 const LOCAL_CHAT_KEY = 'flat-mess-chat-v1';
 
@@ -102,6 +111,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [updateAvailable, setUpdateAvailable] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessageItem[]>(() =>
     readLocalChatCache(),
   );
@@ -123,6 +133,50 @@ export default function App() {
       window.clearInterval(timer);
       window.removeEventListener('focus', refreshDate);
     };
+  }, []);
+
+  // Detect newly deployed static builds so mobile phones never stay on stale cache
+  useEffect(() => {
+    const currentBuildId =
+      typeof __APP_BUILD_ID__ === 'string' ? __APP_BUILD_ID__ : '';
+    if (!currentBuildId || import.meta.env.DEV) return;
+
+    const base = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+    const checkForUpdate = async () => {
+      try {
+        const res = await fetch(`${base}version.json?t=${Date.now()}`, {
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { buildId?: string };
+        if (data?.buildId && data.buildId !== currentBuildId) {
+          setUpdateAvailable(true);
+        }
+      } catch {
+        // Ignore offline/network failures
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkForUpdate();
+      }
+    };
+
+    void checkForUpdate();
+    window.addEventListener('focus', checkForUpdate);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', checkForUpdate);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
+  // Complete mobile redirect sign-in if returning from Google OAuth redirect
+  useEffect(() => {
+    void getRedirectResult(auth).catch((err) => {
+      setAuthError(formatAuthErrorMessage(err));
+    });
   }, []);
 
   const getInitialServerState = useCallback(() => {
@@ -178,10 +232,18 @@ export default function App() {
           nextUser.uid,
           seedSource,
           (patch) => {
-            setState((prev) => ({ ...prev, ...patch }));
+            setState((prev) => {
+              const merged = { ...prev, ...patch };
+              saveLocalCache(merged);
+              return merged;
+            });
           },
           (expenses) => {
-            setState((prev) => ({ ...prev, expenses }));
+            setState((prev) => {
+              const merged = { ...prev, expenses };
+              saveLocalCache(merged);
+              return merged;
+            });
           },
           (messages) => {
             setChatMessages(messages);
@@ -227,8 +289,23 @@ export default function App() {
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code?: unknown }).code)
           : '';
-      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-        reportSyncError(err, 'Google sign-in failed. Check Firebase authorized domains.');
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        try {
+          await signInWithRedirect(auth, googleAuthProvider);
+          return;
+        } catch (redirectErr) {
+          setAuthError(formatAuthErrorMessage(redirectErr));
+          return;
+        }
+      }
+      if (
+        code !== 'auth/popup-closed-by-user' &&
+        code !== 'auth/cancelled-popup-request'
+      ) {
+        setAuthError(formatAuthErrorMessage(err));
       }
     } finally {
       setAuthBusy(false);
@@ -679,6 +756,23 @@ export default function App() {
 
         {/* Main Content */}
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 space-y-6">
+          {updateAvailable ? (
+            <div
+              role="status"
+              className="bg-[#FFFDF9] border border-[#1B4D3E]/30 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-stone-800 shadow-xs"
+            >
+              <span>A newer version of Flat Mess is available.</span>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1B4D3E] text-white font-medium hover:bg-[#143B2F] cursor-pointer shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Update now</span>
+              </button>
+            </div>
+          ) : null}
+
           {authError ? (
             <div
               role="alert"

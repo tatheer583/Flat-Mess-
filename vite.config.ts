@@ -7,8 +7,12 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   const rawBase = (process.env.VITE_BASE_PATH || '/').trim();
   const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  const buildId = process.env.GITHUB_SHA?.slice(0, 12) || String(Date.now());
   return {
     base,
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(buildId),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -28,11 +32,16 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
-          // Add SPA 404 fallback and .nojekyll for GitHub Pages hosting
+          // Add SPA 404 fallback, .nojekyll, and version manifest for GitHub Pages
           const indexHtml = path.join(distDir, 'index.html');
           if (fs.existsSync(indexHtml)) {
             fs.copyFileSync(indexHtml, path.join(distDir, '404.html'));
             fs.writeFileSync(path.join(distDir, '.nojekyll'), '', 'utf-8');
+            fs.writeFileSync(
+              path.join(distDir, 'version.json'),
+              JSON.stringify({ buildId }),
+              'utf-8',
+            );
           }
         },
       },

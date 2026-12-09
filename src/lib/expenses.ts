@@ -215,7 +215,9 @@ export function calculateMonthlySummary(
       paidCount.set(exp.paidById, (paidCount.get(exp.paidById) ?? 0) + 1);
     }
 
-    const validParticipants = exp.splitBetweenIds.filter((id) => knownIds.has(id));
+    const validParticipants = Array.from(
+      new Set(exp.splitBetweenIds.filter((id) => knownIds.has(id))),
+    );
     const effectiveParticipants =
       validParticipants.length > 0
         ? validParticipants
