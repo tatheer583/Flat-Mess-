@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { UtensilsCrossed } from 'lucide-react';
+import { toPublicAssetUrl } from '../lib/dishImages';
 
 interface DishImageProps {
   src: string;
@@ -16,15 +17,16 @@ export function DishImage({
   className = '',
   compact = false,
 }: DishImageProps) {
+  const resolvedSrc = toPublicAssetUrl(src);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     setFailed(false);
     setLoaded(false);
-  }, [src]);
+  }, [resolvedSrc]);
 
-  if (!src || failed) {
+  if (!resolvedSrc || failed) {
     return (
       <div
         role="img"
@@ -46,7 +48,7 @@ export function DishImage({
 
   return (
     <img
-      src={src}
+      src={resolvedSrc}
       alt={alt}
       loading={compact ? 'lazy' : 'eager'}
       decoding="async"

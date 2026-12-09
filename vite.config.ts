@@ -5,7 +5,10 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const rawBase = (process.env.VITE_BASE_PATH || '/').trim();
+  const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
   return {
+    base,
     plugins: [
       react(),
       tailwindcss(),
@@ -24,6 +27,12 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          // Add SPA 404 fallback and .nojekyll for GitHub Pages hosting
+          const indexHtml = path.join(distDir, 'index.html');
+          if (fs.existsSync(indexHtml)) {
+            fs.copyFileSync(indexHtml, path.join(distDir, '404.html'));
+            fs.writeFileSync(path.join(distDir, '.nojekyll'), '', 'utf-8');
           }
         },
       },

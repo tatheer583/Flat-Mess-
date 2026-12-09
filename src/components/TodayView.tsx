@@ -13,6 +13,7 @@ import {
 import { motion } from 'motion/react';
 import { copyTextToClipboard } from '../lib/clipboard';
 import { addDaysIso, formatDisplayDate, getMonthKeyFromIso } from '../lib/dates';
+import { toPublicAssetUrl } from '../lib/dishImages';
 import { calculateMonthlySummary, formatCurrency } from '../lib/expenses';
 import {
   buildWhatsAppShareUrl,
@@ -170,9 +171,9 @@ export function TodayView({
 
     try {
       if (typeof navigator !== 'undefined' && navigator.share) {
-        const imageSrc = todayEntry.imageUrl;
+        const imageSrc = toPublicAssetUrl(todayEntry.imageUrl);
         const absUrl =
-          imageSrc.startsWith('http')
+          imageSrc.startsWith('http') || imageSrc.startsWith('data:')
             ? imageSrc
             : `${window.location.origin}${imageSrc}`;
         try {
