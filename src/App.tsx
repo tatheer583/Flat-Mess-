@@ -601,6 +601,25 @@ export default function App() {
     }
   };
 
+  const handleImportWorkspace = async (imported: MessState): Promise<boolean> => {
+    const prev = stateRef.current;
+    setState(imported);
+    try {
+      if (user) {
+        await resetWorkspaceInFirestore(user.uid, imported);
+      } else {
+        const saved = await updateMessState(imported, imported);
+        setState(saved);
+      }
+      saveLocalCache(imported);
+      return true;
+    } catch (err) {
+      setState(prev);
+      reportSyncError(err, 'Failed to restore workspace backup.');
+      return false;
+    }
+  };
+
   const handleAppendChatMessages = async (
     userMsg: Omit<ChatMessageItem, 'id' | 'createdAt'>,
     modelMsg: Omit<ChatMessageItem, 'id' | 'createdAt'>,
@@ -831,6 +850,7 @@ export default function App() {
                 state={state}
                 onSaveMenuAndSettings={handleSaveMenuAndSettings}
                 onResetToSample={handleResetToSample}
+                onImportWorkspace={handleImportWorkspace}
                 onUploadDishPhoto={handleUploadDishPhoto}
                 onResetDishPhoto={handleResetDishPhoto}
                 onOpenMethod={(dayKey) => setMethodModalTarget({ dayKey })}

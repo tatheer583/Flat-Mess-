@@ -5,12 +5,19 @@ import {
   Camera,
   Check,
   ChefHat,
+  Download,
   Plus,
   RotateCcw,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { motion } from 'motion/react';
+import {
+  parseWorkspaceBackup,
+  serializeWorkspaceBackup,
+} from '../lib/backup';
 import { DEFAULT_DAY_IMAGE, resolveDishImageUrl } from '../lib/dishImages';
+import { triggerTextFileDownload } from '../lib/export';
 import { getDefaultMethodForDish, resolveDishMethod } from '../lib/recipes';
 import type { DayKey, DayMenu, Flatmate, MessState } from '../lib/types';
 import { DishImage } from './DishImage';
@@ -25,6 +32,7 @@ interface MenuRotaViewProps {
     flatmates: Flatmate[];
   }) => Promise<boolean> | void;
   onResetToSample: () => Promise<void> | void;
+  onImportWorkspace?: (imported: MessState) => Promise<boolean> | void;
   onUploadDishPhoto: (dayKey: DayKey, file: File) => Promise<void>;
   onResetDishPhoto: (dayKey: DayKey) => Promise<void> | void;
   onOpenMethod: (dayKey: DayKey) => void;
@@ -34,6 +42,7 @@ export function MenuRotaView({
   state,
   onSaveMenuAndSettings,
   onResetToSample,
+  onImportWorkspace,
   onUploadDishPhoto,
   onResetDishPhoto,
   onOpenMethod,
@@ -49,6 +58,8 @@ export function MenuRotaView({
   const [memberError, setMemberError] = useState<string | null>(null);
   const [uploadingDay, setUploadingDay] = useState<DayKey | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -178,6 +189,48 @@ export function MenuRotaView({
     if (ok !== false) {
       setSavedNotice(true);
       window.setTimeout(() => setSavedNotice(false), 2400);
+    }
+  };
+
+  const handleExportBackup = () => {
+    setBackupError(null);
+    const safeFlat =
+      state.flatName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'flat-mess';
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerTextFileDownload(
+      `${safeFlat}-backup-${stamp}.json`,
+      serializeWorkspaceBackup(state),
+      'application/json;charset=utf-8',
+    );
+    setBackupNotice('Downloaded full flat backup (.json).');
+    window.setTimeout(() => setBackupNotice(null), 2600);
+  };
+
+  const handleImportBackupFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onImportWorkspace) return;
+    setBackupError(null);
+    setBackupNotice(null);
+    try {
+      const text = await file.text();
+      const result = parseWorkspaceBackup(text);
+      if (result.ok === false) {
+        setBackupError(result.error);
+        return;
+      }
+      const ok = await onImportWorkspace(result.state);
+      if (ok !== false) {
+        setBackupNotice(
+          `Restored "${result.state.flatName}" (${result.state.flatmates.length} flatmates, ${result.state.expenses.length} expenses).`,
+        );
+        window.setTimeout(() => setBackupNotice(null), 3500);
+      }
+    } catch {
+      setBackupError('Could not read the selected backup file.');
     }
   };
 
@@ -524,6 +577,51 @@ export function MenuRotaView({
                   <span>Add</span>
                 </button>
               </div>
+            </div>
+
+            {/* Workspace Backup & Restore */}
+            <div className="pt-4 border-t border-[#E7DEC9] space-y-2.5">
+              <div>
+                <span className="block text-xs font-medium text-stone-700">
+                  Backup &amp; Restore Flat Data
+                </span>
+                <span className="block text-xs text-stone-500">
+                  Export or restore menu, cook order, recipes, and expenses as JSON
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportBackup}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-700 text-xs font-medium hover:bg-[#F5EFE1] cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
+                  <span>Export Backup</span>
+                </button>
+                {onImportWorkspace ? (
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E7DEC9] bg-[#F5EFE1] text-stone-800 text-xs font-medium hover:bg-[#EFE7D4] cursor-pointer">
+                    <Upload className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
+                    <span>Import Backup</span>
+                    <input
+                      type="file"
+                      accept="application/json,.json"
+                      onChange={handleImportBackupFile}
+                      className="sr-only"
+                      aria-label="Import flat mess JSON backup"
+                    />
+                  </label>
+                ) : null}
+              </div>
+              {backupError ? (
+                <p role="alert" className="text-xs text-red-700">
+                  {backupError}
+                </p>
+              ) : null}
+              {backupNotice ? (
+                <p role="status" className="text-xs text-[#1B4D3E] font-medium">
+                  {backupNotice}
+                </p>
+              ) : null}
             </div>
           </div>
         </section>
