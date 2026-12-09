@@ -530,3 +530,58 @@ test('assistant helpers normalize multi-turn history, enrich context, and classi
   assert.equal(billingErr.code, 'BILLING_REQUIRED');
   assert.match(billingErr.message, /\.env/);
 });
+
+test('local mess assistant answers cook turn, recipes, budget, and category questions from live state', async () => {
+  const { generateLocalMessReply } = await import('./assistant');
+  const state = createInitialMessState('2026-11-23');
+  state.expenses = [
+    {
+      id: 'exp-1',
+      date: '2026-11-23',
+      amount: 2500,
+      paidById: state.flatmates[0].id,
+      description: 'Chicken & spices',
+      category: 'Meat & Poultry',
+      splitBetweenIds: state.flatmates.map((f) => f.id),
+      createdAt: '2026-11-23T10:00:00.000Z',
+    },
+  ];
+
+  const todayReply = generateLocalMessReply({
+    message: 'Whose cooking turn is today, and what is the full method for tonight’s dish?',
+    state,
+    role: 'chef',
+    todayIso: '2026-11-23',
+  });
+  assert.match(todayReply, /Cook & Kitchen Duty:/);
+  assert.match(todayReply, /Required Products & Ingredients:/);
+  assert.match(todayReply, /Step-by-Step Cooking Method:/);
+
+  const karahiReply = generateLocalMessReply({
+    message: 'List the required products and cooking steps for Saturday Karahi.',
+    state,
+    role: 'chef',
+    todayIso: '2026-11-23',
+  });
+  assert.match(karahiReply, /Saturday Dish: Karahi/);
+  assert.match(karahiReply, /Required Products & Ingredients:/);
+
+  const budgetReply = generateLocalMessReply({
+    message: 'Check our monthly budget status and tell me who owes whom right now.',
+    state,
+    role: 'budget',
+    todayIso: '2026-11-23',
+  });
+  assert.match(budgetReply, /Monthly Budget \(2026-11\)/);
+  assert.match(budgetReply, /Settlement Plan/);
+  assert.match(budgetReply, /2,500/);
+
+  const categoryReply = generateLocalMessReply({
+    message: 'Summarize this month’s spending by category and suggest mess savings.',
+    state,
+    role: 'budget',
+    todayIso: '2026-11-23',
+  });
+  assert.match(categoryReply, /Meat & Poultry/);
+  assert.match(categoryReply, /Practical Mess Savings Tips:/);
+});

@@ -1,3 +1,9 @@
+import {
+  buildMessAssistantPrompt,
+  extractGeminiApiError,
+  generateLocalMessReply,
+  normalizeChatHistory,
+} from './assistant';
 import { getTodayIso } from './dates';
 import { compressImageFileToDataUrl } from './dishImages';
 import { formatPersonalCookAlert } from './messages';
@@ -7,6 +13,28 @@ import { createInitialMessState } from './seed';
 import type { DayKey, Expense, MessState, ReminderLogEntry } from './types';
 
 const LOCAL_CACHE_KEY = 'flat-mess-state-v1';
+const USER_GEMINI_KEY_STORAGE = 'flat-mess-user-gemini-key-v1';
+
+export function readUserGeminiApiKey(): string {
+  try {
+    return (window.localStorage.getItem(USER_GEMINI_KEY_STORAGE) ?? '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function saveUserGeminiApiKey(apiKey: string): void {
+  try {
+    const clean = apiKey.trim();
+    if (clean) {
+      window.localStorage.setItem(USER_GEMINI_KEY_STORAGE, clean);
+    } else {
+      window.localStorage.removeItem(USER_GEMINI_KEY_STORAGE);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 const API_BASE_URL = (
   (typeof import.meta !== 'undefined' &&
@@ -359,11 +387,69 @@ export async function resetMessStateApi(): Promise<MessState> {
   return data;
 }
 
+async function callDirectGeminiApi(params: {
+  apiKey: string;
+  message: string;
+  history: Array<{ role: 'user' | 'model'; text: string }>;
+  assistantRole: 'chef' | 'budget';
+  fastMode: boolean;
+  fullState: MessState;
+}): Promise<{ reply: string; model: string; source: 'gemini-direct' }> {
+  const model = params.fastMode ? 'gemini-2.5-flash-lite' : 'gemini-2.5-flash';
+  const clock = getLocalClockInTimezone(
+    new Date(),
+    params.fullState.reminderConfig.timezone,
+  );
+  const systemInstruction = buildMessAssistantPrompt({
+    state: params.fullState,
+    todayIso: clock.dateIso,
+    role: params.assistantRole,
+  });
+  const contents = normalizeChatHistory(params.history, params.message, 20);
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      system_instruction: { parts: [{ text: systemInstruction }] },
+      contents,
+    }),
+  });
+
+  const body = (await res.json().catch(() => ({}))) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    error?: { message?: string; code?: number; status?: string };
+  };
+
+  if (!res.ok) {
+    const parsed = extractGeminiApiError(
+      Object.assign(
+        new Error(body.error?.message || `Gemini request failed (${res.status})`),
+        { status: res.status },
+      ),
+    );
+    throw new Error(parsed.message);
+  }
+
+  const reply = (
+    body.candidates?.[0]?.content?.parts
+      ?.map((p) => p.text ?? '')
+      .join('') ?? ''
+  ).trim();
+  if (!reply) {
+    throw new Error('Gemini returned an empty response. Please try again.');
+  }
+
+  return { reply, model, source: 'gemini-direct' };
+}
+
 export async function sendMessChatApi(params: {
   message: string;
   history: Array<{ role: 'user' | 'model'; text: string }>;
   assistantRole: 'chef' | 'budget';
   fastMode: boolean;
+  fullState?: MessState;
   messSnapshot?: {
     flatName: string;
     currency: string;
@@ -374,37 +460,78 @@ export async function sendMessChatApi(params: {
     weeklyMenu: MessState['weeklyMenu'];
     expenses: Expense[];
   };
-}): Promise<{ reply: string; model: string }> {
-  let res: Response;
+}): Promise<{ reply: string; model: string; source: 'server' | 'gemini-direct' | 'local' }> {
+  const effectiveState: MessState = params.fullState ?? readLocalCache();
+
+  // Tier 1: User-provided browser Gemini API key (works live on GitHub Pages)
+  const userApiKey = readUserGeminiApiKey();
+  if (userApiKey) {
+    return callDirectGeminiApi({
+      apiKey: userApiKey,
+      message: params.message,
+      history: params.history,
+      assistantRole: params.assistantRole,
+      fastMode: params.fastMode,
+      fullState: effectiveState,
+    });
+  }
+
+  // Tier 2: Express backend /api/chat (local dev or deployed backend)
+  let res: Response | null = null;
   try {
     res = await fetch(apiUrl('/api/chat'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
+      body: JSON.stringify({
+        message: params.message,
+        history: params.history,
+        assistantRole: params.assistantRole,
+        fastMode: params.fastMode,
+        messSnapshot: params.messSnapshot,
+      }),
     });
   } catch {
-    throw new Error(
-      'Unable to connect to the Mess Assistant backend. Run locally with "npm run dev" or connect a hosted API server via VITE_API_BASE_URL.',
-    );
+    res = null;
   }
 
-  if (isStaticHostFallback(res)) {
-    throw new Error(
-      'Mess Assistant needs the Express backend server for Gemini API calls (GitHub Pages hosts the static frontend only). Run locally with "npm run dev" or set VITE_API_BASE_URL to your deployed backend.',
-    );
+  if (res && res.ok && isJsonResponse(res)) {
+    const data = (await res.json()) as {
+      reply?: string;
+      model?: string;
+    };
+    if (data.reply) {
+      return {
+        reply: data.reply,
+        model: data.model ?? 'gemini-2.5-flash',
+        source: 'server',
+      };
+    }
   }
 
-  const data = isJsonResponse(res)
-    ? ((await res.json()) as {
-        reply?: string;
-        model?: string;
-        error?: string;
-      })
-    : {};
-  if (!res.ok || !data.reply) {
+  // If backend responded with a genuine user/rate error (400/429), surface it;
+  // if hosted statically (404/405 HTML), offline, or unconfigured/unbilled backend (503/403),
+  // seamlessly answer with the built-in live-data Mess Assistant engine.
+  if (res && isJsonResponse(res) && (res.status === 400 || res.status === 429)) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(data.error || `Chat request failed (${res.status})`);
   }
-  return { reply: data.reply, model: data.model ?? 'gemini-2.5-flash' };
+
+  // Tier 3: Instant built-in live-data Mess Assistant (works on GitHub Pages with zero setup)
+  const clock = getLocalClockInTimezone(
+    new Date(),
+    effectiveState.reminderConfig.timezone,
+  );
+  const localReply = generateLocalMessReply({
+    message: params.message,
+    state: effectiveState,
+    role: params.assistantRole,
+    todayIso: clock.dateIso,
+  });
+  return {
+    reply: localReply,
+    model: 'built-in-mess-assistant',
+    source: 'local',
+  };
 }
 
 export async function uploadDishImageApi(

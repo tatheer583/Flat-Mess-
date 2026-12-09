@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
+  Check,
   ChefHat,
+  KeyRound,
   MessageSquare,
   Send,
   Trash2,
@@ -10,7 +12,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { sendMessChatApi } from '../lib/api';
+import {
+  readUserGeminiApiKey,
+  saveUserGeminiApiKey,
+  sendMessChatApi,
+} from '../lib/api';
 import type { AssistantRole, ChatMessageItem, MessState } from '../lib/types';
 
 interface MessAssistantDrawerProps {
@@ -48,6 +54,10 @@ export function MessAssistantDrawer({
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
   const [errorText, setErrorText] = useState('');
+  const [showKeyPanel, setShowKeyPanel] = useState(false);
+  const [apiKeyInput, setApiKeyInput] = useState(() => readUserGeminiApiKey());
+  const [hasCustomKey, setHasCustomKey] = useState(() => Boolean(readUserGeminiApiKey()));
+  const [keySavedNotice, setKeySavedNotice] = useState(false);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -74,6 +84,7 @@ export function MessAssistantDrawer({
         history,
         assistantRole,
         fastMode,
+        fullState: state,
         messSnapshot: {
           flatName: state.flatName,
           currency: state.currency,
@@ -166,6 +177,24 @@ export function MessAssistantDrawer({
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowKeyPanel((v) => !v)}
+                      aria-label="Configure Gemini API key"
+                      aria-expanded={showKeyPanel}
+                      title={
+                        hasCustomKey
+                          ? 'Gemini API key connected (browser only)'
+                          : 'Optional: connect your own Gemini API key'
+                      }
+                      className={`p-2 rounded-lg border cursor-pointer transition-colors ${
+                        hasCustomKey || showKeyPanel
+                          ? 'border-[#1B4D3E] bg-emerald-50 text-[#1B4D3E]'
+                          : 'border-[#E7DEC9] text-stone-600 hover:bg-[#F5EFE1]'
+                      }`}
+                    >
+                      <KeyRound className="w-4 h-4" aria-hidden="true" />
+                    </button>
                     {messages.length > 0 ? (
                       <button
                         type="button"
@@ -187,6 +216,66 @@ export function MessAssistantDrawer({
                     </button>
                   </div>
                 </div>
+
+                {showKeyPanel ? (
+                  <div className="p-3 rounded-xl border border-[#E7DEC9] bg-[#F5EFE1] space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="user-gemini-key" className="font-semibold text-stone-800">
+                        Gemini API Key (Optional)
+                      </label>
+                      <span className="text-[11px] text-stone-500">
+                        {hasCustomKey ? 'Gemini AI active' : 'Built-in helper active'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-stone-600 leading-relaxed">
+                      Saved only in this browser. Leave empty to use the built-in Mess Assistant powered by your live flat data.
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="user-gemini-key"
+                        type="password"
+                        placeholder="Paste AIza... Gemini key"
+                        value={apiKeyInput}
+                        onChange={(e) => setApiKeyInput(e.target.value)}
+                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-xs font-mono text-stone-900 focus:outline-none focus:border-[#1B4D3E]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          saveUserGeminiApiKey(apiKeyInput);
+                          setHasCustomKey(Boolean(apiKeyInput.trim()));
+                          setErrorText('');
+                          setKeySavedNotice(true);
+                          window.setTimeout(() => setKeySavedNotice(false), 1800);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1B4D3E] text-white text-xs font-medium hover:bg-[#143B2F] cursor-pointer shrink-0"
+                      >
+                        {keySavedNotice ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Saved</span>
+                          </>
+                        ) : (
+                          <span>Save</span>
+                        )}
+                      </button>
+                      {hasCustomKey ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setApiKeyInput('');
+                            saveUserGeminiApiKey('');
+                            setHasCustomKey(false);
+                            setErrorText('');
+                          }}
+                          className="px-2 py-1.5 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-600 hover:text-stone-900 text-xs cursor-pointer shrink-0"
+                        >
+                          Clear
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
 
                 {/* Role Switcher & Fast Mode */}
                 <div className="flex items-center justify-between gap-2 flex-wrap">
