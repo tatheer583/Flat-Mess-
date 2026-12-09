@@ -15,14 +15,17 @@ AI and WhatsApp integrations.
   schedule, and handle date-specific cook changes.
 - **Shared expenses** — Record and categorize purchases, choose who paid and
   who shares each cost, and keep a running household ledger.
-- **Monthly summaries** — Review spending, budget progress, per-person
-  balances, and suggested settlements.
+- **Monthly summaries & CSV export** — Review spending, budget progress, per-person
+  balances, minimum-transfer settlements, and export monthly RFC-4180 CSV reports.
 - **Reminders** — Prepare or schedule cooking-day messages, with optional
   WhatsApp Cloud API delivery.
-- **Mess Assistant** — Ask the optional Gemini-powered assistant for cooking
-  ideas or budget insights grounded in your household's menu and expenses.
-- **Sign-in and sync** — Sign in with Google to synchronize a household
-  workspace with Firebase. Local mode is also available.
+- **Mess Assistant** — Instant built-in assistant grounded in your live menu,
+  recipes, and expenses, plus optional Gemini 2.5 AI via `.env` or a browser-local key.
+- **Multi-device sign-in & sync** — Sign in with Google to synchronize one shared
+  flat workspace across phones and desktops in real time via Cloud Firestore with
+  offline persistence.
+- **Backup, restore & PWA install** — Export/import validated JSON flat backups
+  and install Flat Mess to your phone's home screen.
 - **Dish guidance** — Browse cooking methods and step-by-step recipes for
   dishes in the menu.
 
@@ -126,3 +129,11 @@ Set `NODE_ENV=production` and configure any required integration variables in
 your hosting provider's environment or secret manager. Persist `.data/` if you
 use the local server store; signed-in cloud workspaces require Firebase to be
 configured and accessible.
+
+### GitHub Pages (Static Deployment)
+
+Push to `main` to deploy automatically via [`.github/workflows/deploy-pages.yml`](./.github/workflows/deploy-pages.yml):
+
+1. In GitHub, open **Settings → Pages** and set **Source** to **GitHub Actions**.
+2. In Firebase Console (**Authentication → Settings → Authorized domains**), add your GitHub Pages hostname (e.g. `tatheer583.github.io`) so Google Sign-In and live multi-device Firestore sync work across all flatmates' phones.
+3. Optional: set a repository variable `VITE_API_BASE_URL` pointing to a hosted `server.ts` instance if you also want server-side Gemini AI and WhatsApp Cloud API delivery on GitHub Pages.
