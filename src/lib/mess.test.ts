@@ -616,3 +616,38 @@ test('buildMonthlyLedgerCsv escapes special characters and includes balances and
   assert.match(csv, /Settlement Plan/);
   assert.match(csv, /500\.00/);
 });
+
+test('workspace backup serializer and validator round-trip cleanly and reject corrupt payloads', async () => {
+  const { parseWorkspaceBackup, serializeWorkspaceBackup } = await import('./backup');
+  const initial = createInitialMessState('2026-12-10');
+  initial.expenses = [
+    {
+      id: 'exp-b1',
+      date: '2026-12-10',
+      amount: 1200,
+      paidById: initial.flatmates[0].id,
+      description: 'Rice & daal bulk pack',
+      category: 'Groceries',
+      splitBetweenIds: initial.flatmates.map((f) => f.id),
+      createdAt: '2026-12-10T08:00:00Z',
+    },
+  ];
+
+  const json = serializeWorkspaceBackup(initial);
+  const parsed = parseWorkspaceBackup(json);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.state.flatName, initial.flatName);
+    assert.equal(parsed.state.flatmates.length, initial.flatmates.length);
+    assert.equal(parsed.state.expenses.length, 1);
+    assert.equal(parsed.state.expenses[0].amount, 1200);
+  }
+
+  const badJson = parseWorkspaceBackup('{not valid');
+  assert.equal(badJson.ok, false);
+
+  const tooFewMembers = parseWorkspaceBackup(
+    JSON.stringify({ flatmates: [{ id: '1', name: 'Solo', phone: '' }], weeklyMenu: initial.weeklyMenu }),
+  );
+  assert.equal(tooFewMembers.ok, false);
+});
