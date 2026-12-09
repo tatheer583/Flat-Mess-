@@ -561,6 +561,6 @@ export async function uploadDishImageApi(
     throw new Error(await parseApiError(res, 'Upload failed'));
   }
 
-  // Static-host / offline fallback: store a compact data URL directly
-  return compressImageFileToDataUrl(file, 640, 0.72);
+  // Static-host / offline fallback: store a compact data URL directly (safe for Firestore 1MB doc limit)
+  return compressImageFileToDataUrl(file, 560, 0.65);
 }
