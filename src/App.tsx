@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
-import { Plus, X } from 'lucide-react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import { LogIn, LogOut, Plus, X } from 'lucide-react';
 import { MotionConfig, motion } from 'motion/react';
 import { DishMethodModal } from './components/DishMethodModal';
 import { ExpensesView } from './components/ExpensesView';
@@ -22,7 +27,7 @@ import {
 } from './lib/api';
 import { getTodayIso } from './lib/dates';
 import { DEFAULT_DAY_IMAGE } from './lib/dishImages';
-import { auth } from './lib/firebase';
+import { auth, googleAuthProvider } from './lib/firebase';
 import {
   addChatMessageInFirestore,
   addExpenseInFirestore,
@@ -87,7 +92,7 @@ function saveLocalChatCache(messages: ChatMessageItem[]): void {
 }
 
 export default function App() {
-  const [todayIso] = useState(() => getTodayIso());
+  const [todayIso, setTodayIso] = useState(() => getTodayIso());
   const [activeTab, setActiveTab] = useState<ActiveTab>('today');
   const [state, setState] = useState<MessState>(() => readLocalCache());
   const stateRef = useRef<MessState>(state);
@@ -95,6 +100,7 @@ export default function App() {
   const [focusFormSignal, setFocusFormSignal] = useState(0);
 
   const [user, setUser] = useState<User | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState('');
   const [chatMessages, setChatMessages] = useState<ChatMessageItem[]>(() =>
     readLocalChatCache(),
@@ -105,6 +111,19 @@ export default function App() {
   } | null>(null);
 
   const initialFetchPromiseRef = useRef<Promise<MessState> | null>(null);
+
+  useEffect(() => {
+    const refreshDate = () => {
+      const next = getTodayIso();
+      setTodayIso((prev) => (prev === next ? prev : next));
+    };
+    const timer = window.setInterval(refreshDate, 60_000);
+    window.addEventListener('focus', refreshDate);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshDate);
+    };
+  }, []);
 
   const getInitialServerState = useCallback(() => {
     if (!initialFetchPromiseRef.current) {
@@ -167,6 +186,9 @@ export default function App() {
           (messages) => {
             setChatMessages(messages);
           },
+          (err) => {
+            setAuthError(err.message);
+          },
         );
       } catch (err) {
         setAuthError(
@@ -194,6 +216,38 @@ export default function App() {
     setAuthError(err instanceof Error ? err.message : fallback);
   };
 
+  const handleSignIn = async () => {
+    if (authBusy) return;
+    setAuthBusy(true);
+    setAuthError('');
+    try {
+      await signInWithPopup(auth, googleAuthProvider);
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        reportSyncError(err, 'Google sign-in failed. Check Firebase authorized domains.');
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (authBusy) return;
+    setAuthBusy(true);
+    setAuthError('');
+    try {
+      await signOut(auth);
+    } catch (err) {
+      reportSyncError(err, 'Unable to sign out right now.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
   const handleSwapCook = async (date: string, flatmateId: string | null) => {
     const prev = stateRef.current;
     const nextOverrides = { ...prev.cookOverrides };
@@ -217,12 +271,14 @@ export default function App() {
     }
   };
 
-  const handleAddExpense = async (payload: Omit<Expense, 'id' | 'createdAt'>) => {
+  const handleAddExpense = async (
+    payload: Omit<Expense, 'id' | 'createdAt'>,
+  ): Promise<boolean> => {
     const prev = stateRef.current;
     try {
       if (user) {
         await addExpenseInFirestore(user.uid, payload);
-        return;
+        return true;
       }
       const tempExpense: Expense = {
         ...payload,
@@ -236,21 +292,23 @@ export default function App() {
       setState(optimistic);
       const saved = await createExpenseApi(payload, optimistic);
       setState(saved);
+      return true;
     } catch (err) {
       setState(prev);
       reportSyncError(err, 'Failed to add expense.');
+      return false;
     }
   };
 
   const handleUpdateExpense = async (
     id: string,
     payload: Omit<Expense, 'id' | 'createdAt'>,
-  ) => {
+  ): Promise<boolean> => {
     const prev = stateRef.current;
     try {
       if (user) {
         await updateExpenseInFirestore(user.uid, id, payload);
-        return;
+        return true;
       }
       const optimistic: MessState = {
         ...prev,
@@ -261,18 +319,20 @@ export default function App() {
       setState(optimistic);
       const saved = await updateExpenseApi(id, payload, optimistic);
       setState(saved);
+      return true;
     } catch (err) {
       setState(prev);
       reportSyncError(err, 'Failed to update expense.');
+      return false;
     }
   };
 
-  const handleDeleteExpense = async (id: string) => {
+  const handleDeleteExpense = async (id: string): Promise<boolean> => {
     const prev = stateRef.current;
     try {
       if (user) {
         await deleteExpenseInFirestore(user.uid, id);
-        return;
+        return true;
       }
       const optimistic: MessState = {
         ...prev,
@@ -281,9 +341,11 @@ export default function App() {
       setState(optimistic);
       const saved = await deleteExpenseApi(id, optimistic);
       setState(saved);
+      return true;
     } catch (err) {
       setState(prev);
       reportSyncError(err, 'Failed to delete expense.');
+      return false;
     }
   };
 
@@ -293,7 +355,7 @@ export default function App() {
     rotaStartDate: string;
     weeklyMenu: DayMenu[];
     flatmates: Flatmate[];
-  }) => {
+  }): Promise<boolean> => {
     const prev = stateRef.current;
     const optimistic: MessState = { ...prev, ...patch };
     setState(optimistic);
@@ -304,9 +366,11 @@ export default function App() {
         const saved = await updateMessState(patch, optimistic);
         setState(saved);
       }
+      return true;
     } catch (err) {
       setState(prev);
       reportSyncError(err, 'Failed to save menu & rotation.');
+      return false;
     }
   };
 
@@ -376,7 +440,9 @@ export default function App() {
     }
   };
 
-  const handleUpdateBudgetLimit = async (monthlyBudgetLimit: number) => {
+  const handleUpdateBudgetLimit = async (
+    monthlyBudgetLimit: number,
+  ): Promise<boolean> => {
     const prev = stateRef.current;
     const optimistic: MessState = { ...prev, monthlyBudgetLimit };
     setState(optimistic);
@@ -387,28 +453,40 @@ export default function App() {
         const saved = await updateMessState({ monthlyBudgetLimit }, optimistic);
         setState(saved);
       }
+      return true;
     } catch (err) {
       setState(prev);
       reportSyncError(err, 'Failed to update monthly budget limit.');
+      return false;
     }
   };
 
-  const handleUpdateReminderConfig = async (reminderConfig: ReminderConfig) => {
+  const handleUpdateReminderConfig = async (
+    reminderConfig: ReminderConfig,
+  ): Promise<boolean> => {
     const prev = stateRef.current;
     const optimistic: MessState = { ...prev, reminderConfig };
     setState(optimistic);
     try {
       if (user) {
         await updateWorkspaceInFirestore(user.uid, { reminderConfig });
-        void updateMessState({ reminderConfig }, optimistic);
+        void updateMessState({ reminderConfig }, optimistic).catch(() => {
+          // Non-blocking mirror to local scheduler
+        });
       } else {
         const saved = await updateMessState({ reminderConfig }, optimistic);
         setState(saved);
       }
+      return true;
     } catch (err) {
       setState(prev);
       reportSyncError(err, 'Failed to save reminder schedule.');
+      return false;
     }
+  };
+
+  const handleMergeReminderLogs = (reminderLogs: ReminderLogEntry[]) => {
+    setState((curr) => ({ ...curr, reminderLogs }));
   };
 
   const handleLogReminder = async (
@@ -529,7 +607,35 @@ export default function App() {
               })}
             </nav>
 
-            <div className="shrink-0">
+            <div className="shrink-0 flex items-center gap-2">
+              {user ? (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => void handleSignOut()}
+                  title={`Signed in as ${user.email || user.displayName || 'Flatmate'} — click to sign out`}
+                  aria-label="Sign out of cloud sync"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-700 text-xs font-medium hover:bg-[#F5EFE1] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <LogOut className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
+                  <span className="hidden sm:inline max-w-[96px] truncate">
+                    {user.displayName?.split(' ')[0] || 'Synced'}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => void handleSignIn()}
+                  title="Sign in with Google to sync your flat workspace in the cloud"
+                  aria-label="Sign in with Google"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-700 text-xs font-medium hover:bg-[#F5EFE1] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <LogIn className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
+                  <span className="hidden sm:inline">Sign in</span>
+                </button>
+              )}
+
               <motion.button
                 type="button"
                 whileHover={{ scale: 1.02 }}
@@ -647,7 +753,7 @@ export default function App() {
                 todayIso={todayIso}
                 onUpdateReminderConfig={handleUpdateReminderConfig}
                 onLogReminder={handleLogReminder}
-                onReplaceState={setState}
+                onMergeReminderLogs={handleMergeReminderLogs}
               />
             ) : null}
           </motion.div>

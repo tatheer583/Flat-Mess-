@@ -23,8 +23,8 @@ interface MenuRotaViewProps {
     rotaStartDate: string;
     weeklyMenu: DayMenu[];
     flatmates: Flatmate[];
-  }) => void;
-  onResetToSample: () => void;
+  }) => Promise<boolean> | void;
+  onResetToSample: () => Promise<void> | void;
   onUploadDishPhoto: (dayKey: DayKey, file: File) => Promise<void>;
   onResetDishPhoto: (dayKey: DayKey) => Promise<void> | void;
   onOpenMethod: (dayKey: DayKey) => void;
@@ -149,7 +149,7 @@ export function MenuRotaView({
     setNewPhone('');
   };
 
-  const handleSaveAll = (e: React.FormEvent) => {
+  const handleSaveAll = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanedFlatmates = flatmates
       .map((f) => ({ ...f, name: f.name.trim(), phone: f.phone.trim() }))
@@ -161,7 +161,7 @@ export function MenuRotaView({
     }
     setMemberError(null);
 
-    onSaveMenuAndSettings({
+    const ok = await onSaveMenuAndSettings({
       flatName: flatName.trim() || 'Flat Mess',
       currency: currency.trim() || 'Rs.',
       rotaStartDate,
@@ -175,8 +175,10 @@ export function MenuRotaView({
       flatmates: cleanedFlatmates,
     });
 
-    setSavedNotice(true);
-    window.setTimeout(() => setSavedNotice(false), 2400);
+    if (ok !== false) {
+      setSavedNotice(true);
+      window.setTimeout(() => setSavedNotice(false), 2400);
+    }
   };
 
   return (

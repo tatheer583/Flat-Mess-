@@ -193,6 +193,10 @@ export function DishMethodModal({
       };
       await onSaveMethod(dayMenu.day, updatedMethod);
       setIsEditing(false);
+    } catch (err) {
+      setEditError(
+        err instanceof Error ? err.message : 'Failed to save cooking method.',
+      );
     } finally {
       setSaving(false);
     }
