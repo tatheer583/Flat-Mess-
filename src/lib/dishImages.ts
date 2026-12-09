@@ -19,6 +19,28 @@ export const DEFAULT_DAY_IMAGE: Record<DayKey, string> = {
   sun: DISH_IMAGE_PATHS.biryani,
 };
 
+export function toPublicAssetUrl(src: string): string {
+  const trimmed = src.trim();
+  if (!trimmed) return '';
+  if (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('blob:')
+  ) {
+    return trimmed;
+  }
+  const baseUrl =
+    (typeof import.meta !== 'undefined' &&
+      (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL) ||
+    '/';
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+  if (trimmed.startsWith('/src/assets/')) {
+    return `${normalizedBase}${trimmed.slice(1)}`;
+  }
+  return trimmed;
+}
+
 export function resolveDishImageUrl(
   menu: Pick<DayMenu, 'day' | 'lunch' | 'dinner' | 'imageUrl'>,
 ): string {
