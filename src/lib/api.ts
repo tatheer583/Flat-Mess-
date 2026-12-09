@@ -44,6 +44,18 @@ export function readLocalCache(): MessState {
   return createInitialMessState(getTodayIso());
 }
 
+async function parseApiError(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await res.json()) as { error?: string };
+    if (typeof data?.error === 'string' && data.error.trim()) {
+      return data.error.trim();
+    }
+  } catch {
+    // Response was not JSON
+  }
+  return `${fallback} (HTTP ${res.status})`;
+}
+
 export async function fetchMessState(): Promise<MessState> {
   try {
     const res = await fetch('/api/state');
@@ -60,40 +72,49 @@ export async function updateMessState(
   partial: Partial<MessState>,
   optimisticNext: MessState,
 ): Promise<MessState> {
-  saveLocalCache(optimisticNext);
+  let res: Response;
   try {
-    const res = await fetch('/api/state', {
+    res = await fetch('/api/state', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(partial),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as MessState;
-    saveLocalCache(data);
-    return data;
   } catch {
+    // Offline/network fallback
+    saveLocalCache(optimisticNext);
     return optimisticNext;
   }
+
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, 'Failed to save changes'));
+  }
+  const data = (await res.json()) as MessState;
+  saveLocalCache(data);
+  return data;
 }
 
 export async function createExpenseApi(
   payload: Omit<Expense, 'id' | 'createdAt'>,
   fallbackNext: MessState,
 ): Promise<MessState> {
-  saveLocalCache(fallbackNext);
+  let res: Response;
   try {
-    const res = await fetch('/api/expenses', {
+    res = await fetch('/api/expenses', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as MessState;
-    saveLocalCache(data);
-    return data;
   } catch {
+    saveLocalCache(fallbackNext);
     return fallbackNext;
   }
+
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, 'Failed to add expense'));
+  }
+  const data = (await res.json()) as MessState;
+  saveLocalCache(data);
+  return data;
 }
 
 export async function updateExpenseApi(
@@ -101,58 +122,70 @@ export async function updateExpenseApi(
   payload: Omit<Expense, 'id' | 'createdAt'>,
   fallbackNext: MessState,
 ): Promise<MessState> {
-  saveLocalCache(fallbackNext);
+  let res: Response;
   try {
-    const res = await fetch(`/api/expenses/${encodeURIComponent(id)}`, {
+    res = await fetch(`/api/expenses/${encodeURIComponent(id)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as MessState;
-    saveLocalCache(data);
-    return data;
   } catch {
+    saveLocalCache(fallbackNext);
     return fallbackNext;
   }
+
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, 'Failed to update expense'));
+  }
+  const data = (await res.json()) as MessState;
+  saveLocalCache(data);
+  return data;
 }
 
 export async function deleteExpenseApi(
   id: string,
   fallbackNext: MessState,
 ): Promise<MessState> {
-  saveLocalCache(fallbackNext);
+  let res: Response;
   try {
-    const res = await fetch(`/api/expenses/${encodeURIComponent(id)}`, {
+    res = await fetch(`/api/expenses/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as MessState;
-    saveLocalCache(data);
-    return data;
   } catch {
+    saveLocalCache(fallbackNext);
     return fallbackNext;
   }
+
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, 'Failed to delete expense'));
+  }
+  const data = (await res.json()) as MessState;
+  saveLocalCache(data);
+  return data;
 }
 
 export async function logReminderDispatchApi(
   entry: Omit<ReminderLogEntry, 'id' | 'sentAt'>,
   fallbackNext: MessState,
 ): Promise<MessState> {
-  saveLocalCache(fallbackNext);
+  let res: Response;
   try {
-    const res = await fetch('/api/reminders/log', {
+    res = await fetch('/api/reminders/log', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(entry),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as MessState;
-    saveLocalCache(data);
-    return data;
   } catch {
+    saveLocalCache(fallbackNext);
     return fallbackNext;
   }
+
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, 'Failed to log reminder'));
+  }
+  const data = (await res.json()) as MessState;
+  saveLocalCache(data);
+  return data;
 }
 
 export interface WhatsAppBotStatus {
@@ -181,12 +214,16 @@ export async function fetchBotStatusApi(): Promise<WhatsAppBotStatus> {
 
 export async function triggerBotReminderNowApi(
   slot: 'morning' | 'afternoon',
+  messSnapshot?: Pick<
+    MessState,
+    'flatName' | 'flatmates' | 'rotaStartDate' | 'cookOverrides' | 'weeklyMenu' | 'reminderConfig'
+  >,
 ): Promise<{ state: MessState; entry: ReminderLogEntry } | null> {
   try {
     const res = await fetch('/api/reminders/send-now', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ slot }),
+      body: JSON.stringify({ slot, messSnapshot }),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const payload = (await res.json()) as {
@@ -201,17 +238,21 @@ export async function triggerBotReminderNowApi(
 }
 
 export async function resetMessStateApi(): Promise<MessState> {
+  let res: Response;
   try {
-    const res = await fetch('/api/reset', { method: 'POST' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as MessState;
-    saveLocalCache(data);
-    return data;
+    res = await fetch('/api/reset', { method: 'POST' });
   } catch {
     const fresh = createInitialMessState(getTodayIso());
     saveLocalCache(fresh);
     return fresh;
   }
+
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, 'Failed to reset sample data'));
+  }
+  const data = (await res.json()) as MessState;
+  saveLocalCache(data);
+  return data;
 }
 
 export async function sendMessChatApi(params: {
@@ -243,7 +284,7 @@ export async function sendMessChatApi(params: {
   if (!res.ok || !data.reply) {
     throw new Error(data.error || `Chat request failed (${res.status})`);
   }
-  return { reply: data.reply, model: data.model ?? 'gemini-4-hydrogen' };
+  return { reply: data.reply, model: data.model ?? 'gemini-2.5-flash' };
 }
 
 export async function uploadDishImageApi(

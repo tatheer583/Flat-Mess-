@@ -29,9 +29,9 @@ const TIMEZONE_OPTIONS = [
 interface RemindersViewProps {
   state: MessState;
   todayIso: string;
-  onUpdateReminderConfig: (config: ReminderConfig) => void;
+  onUpdateReminderConfig: (config: ReminderConfig) => Promise<boolean> | void;
   onLogReminder: (entry: Omit<ReminderLogEntry, 'id' | 'sentAt'>) => void;
-  onReplaceState: (next: MessState) => void;
+  onMergeReminderLogs: (reminderLogs: ReminderLogEntry[]) => void;
 }
 
 export function RemindersView({
@@ -39,7 +39,7 @@ export function RemindersView({
   todayIso,
   onUpdateReminderConfig,
   onLogReminder,
-  onReplaceState,
+  onMergeReminderLogs,
 }: RemindersViewProps) {
   const [config, setConfig] = useState<ReminderConfig>(state.reminderConfig);
   const [savedConfig, setSavedConfig] = useState(false);
@@ -134,24 +134,33 @@ export function RemindersView({
     ],
   );
 
-  const handleSaveConfig = (e: React.FormEvent) => {
+  const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     const normalized: ReminderConfig = {
       ...config,
       dailyTime: config.morningTime,
     };
-    onUpdateReminderConfig(normalized);
-    setSavedConfig(true);
-    window.setTimeout(() => setSavedConfig(false), 2200);
+    const ok = await onUpdateReminderConfig(normalized);
+    if (ok !== false) {
+      setSavedConfig(true);
+      window.setTimeout(() => setSavedConfig(false), 2200);
+    }
   };
 
   const handleRunBotSlotNow = async (slot: 'morning' | 'afternoon') => {
     setSendingSlot(slot);
-    const result = await triggerBotReminderNowApi(slot);
+    const result = await triggerBotReminderNowApi(slot, {
+      flatName: state.flatName,
+      flatmates: state.flatmates,
+      rotaStartDate: state.rotaStartDate,
+      cookOverrides: state.cookOverrides,
+      weeklyMenu: state.weeklyMenu,
+      reminderConfig: config,
+    });
     setSendingSlot(null);
 
     if (result) {
-      onReplaceState(result.state);
+      onMergeReminderLogs(result.state.reminderLogs);
       const label = slot === 'morning' ? morningLabel : afternoonLabel;
       setBotNotice(
         `${slot === 'morning' ? 'Morning' : 'Afternoon'} (${label}) bot alert processed for ${result.entry.cookName}: ${result.entry.deliveryStatus ?? 'Queued'}.`,
@@ -236,15 +245,14 @@ export function RemindersView({
                     : 'Auto-Scheduler Active (Queue Mode)'}
                 </span>
                 <span className="font-mono tabular-nums text-stone-600">
-                  {botStatus
-                    ? `${botStatus.cookPhoneCount}/${botStatus.totalFlatmates} phones`
-                    : `${state.flatmates.length} flatmates`}
+                  {state.flatmates.filter((f) => f.phone.replace(/[^\d]/g, '').length >= 8).length}/
+                  {state.flatmates.length} phones
                 </span>
               </div>
               <p className="text-stone-600 leading-relaxed">
                 {botStatus?.liveCloudApiConfigured
                   ? 'Server bot will send live WhatsApp messages directly to today’s cook at your scheduled morning and afternoon times.'
-                  : 'Scheduler runs automatically at 9:00 AM and 4:00 PM. Configure WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID in project Secrets to send live WhatsApp Cloud API messages.'}
+                  : 'Scheduler runs automatically at your configured morning and afternoon times. Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID in your server .env file to send live WhatsApp Cloud API messages.'}
               </p>
             </div>
 

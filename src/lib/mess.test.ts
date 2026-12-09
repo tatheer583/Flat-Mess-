@@ -528,5 +528,5 @@ test('assistant helpers normalize multi-turn history, enrich context, and classi
   );
   assert.equal(billingErr.status, 403);
   assert.equal(billingErr.code, 'BILLING_REQUIRED');
-  assert.match(billingErr.message, /Settings > Secrets/);
+  assert.match(billingErr.message, /\.env/);
 });

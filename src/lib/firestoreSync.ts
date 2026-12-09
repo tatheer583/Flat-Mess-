@@ -15,7 +15,12 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  db,
+  formatFirestoreErrorMessage,
+  handleFirestoreError,
+  OperationType,
+} from './firebase';
 import type {
   ChatMessageItem,
   DayMenu,
@@ -123,11 +128,19 @@ export function subscribeUserWorkspace(
   onWorkspaceUpdate: (patch: Partial<MessState>) => void,
   onExpensesUpdate: (expenses: Expense[]) => void,
   onChatUpdate: (messages: ChatMessageItem[]) => void,
+  onError?: (err: Error) => void,
 ): () => void {
   const flatId = workspaceIdForUser(uid);
   const flatPath = `flats/${flatId}`;
   const expensesPath = `flats/${flatId}/expenses`;
   const chatPath = `flats/${flatId}/chatMessages`;
+
+  const reportListenerError = (error: unknown, op: OperationType, path: string) => {
+    console.error('Firestore listener error:', { op, path, error });
+    if (onError) {
+      onError(new Error(formatFirestoreErrorMessage(error)));
+    }
+  };
 
   const unsubFlat = onSnapshot(
     doc(db, 'flats', flatId),
@@ -165,7 +178,7 @@ export function subscribeUserWorkspace(
       });
     },
     (error) => {
-      handleFirestoreError(error, OperationType.GET, flatPath);
+      reportListenerError(error, OperationType.GET, flatPath);
     },
   );
 
@@ -204,7 +217,7 @@ export function subscribeUserWorkspace(
       onExpensesUpdate(items);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, expensesPath);
+      reportListenerError(error, OperationType.LIST, expensesPath);
     },
   );
 
@@ -230,7 +243,7 @@ export function subscribeUserWorkspace(
       onChatUpdate(msgs);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, chatPath);
+      reportListenerError(error, OperationType.LIST, chatPath);
     },
   );
 
@@ -350,9 +363,11 @@ export async function clearChatMessagesInFirestore(uid: string): Promise<void> {
   try {
     const q = query(collection(db, path), where('ownerUid', '==', uid));
     const snap = await getDocs(q);
-    const batch = writeBatch(db);
-    snap.docs.forEach((d) => batch.delete(d.ref));
-    await batch.commit();
+    for (let i = 0; i < snap.docs.length; i += 450) {
+      const batch = writeBatch(db);
+      snap.docs.slice(i, i + 450).forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -381,22 +396,28 @@ export async function resetWorkspaceInFirestore(
     const existingSnap = await getDocs(
       query(collection(db, expensesPath), where('ownerUid', '==', uid)),
     );
-    const batch = writeBatch(db);
-    existingSnap.docs.forEach((d) => batch.delete(d.ref));
-    for (const exp of freshState.expenses) {
-      const expRef = doc(collection(db, expensesPath));
-      batch.set(expRef, {
-        ownerUid: uid,
-        date: exp.date,
-        amount: exp.amount,
-        paidById: exp.paidById,
-        description: exp.description.slice(0, 200),
-        category: exp.category,
-        splitBetweenIds: exp.splitBetweenIds.slice(0, 8),
-        createdAt: serverTimestamp(),
-      });
+    for (let i = 0; i < existingSnap.docs.length; i += 450) {
+      const delBatch = writeBatch(db);
+      existingSnap.docs.slice(i, i + 450).forEach((d) => delBatch.delete(d.ref));
+      await delBatch.commit();
     }
-    await batch.commit();
+    for (let i = 0; i < freshState.expenses.length; i += 450) {
+      const addBatch = writeBatch(db);
+      for (const exp of freshState.expenses.slice(i, i + 450)) {
+        const expRef = doc(collection(db, expensesPath));
+        addBatch.set(expRef, {
+          ownerUid: uid,
+          date: exp.date,
+          amount: exp.amount,
+          paidById: exp.paidById,
+          description: exp.description.slice(0, 200),
+          category: exp.category,
+          splitBetweenIds: exp.splitBetweenIds.slice(0, 8),
+          createdAt: serverTimestamp(),
+        });
+      }
+      await addBatch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, flatPath);
   }

@@ -24,7 +24,7 @@ interface MonthSummaryViewProps {
   state: MessState;
   todayIso: string;
   onLogFirstExpense: () => void;
-  onUpdateBudgetLimit: (limit: number) => void;
+  onUpdateBudgetLimit: (limit: number) => Promise<boolean> | void;
 }
 
 export function MonthSummaryView({
@@ -82,7 +82,7 @@ export function MonthSummaryView({
     window.setTimeout(() => setCopiedSummary(false), 2200);
   };
 
-  const handleSaveBudget = (e: FormEvent) => {
+  const handleSaveBudget = async (e: FormEvent) => {
     e.preventDefault();
     const parsed = Number(budgetInput.trim());
     if (!Number.isFinite(parsed) || parsed < 0 || parsed > 10_000_000) {
@@ -90,9 +90,11 @@ export function MonthSummaryView({
       return;
     }
     setBudgetError('');
-    onUpdateBudgetLimit(Math.round(parsed * 100) / 100);
-    setBudgetSaved(true);
-    window.setTimeout(() => setBudgetSaved(false), 2200);
+    const ok = await onUpdateBudgetLimit(Math.round(parsed * 100) / 100);
+    if (ok !== false) {
+      setBudgetSaved(true);
+      window.setTimeout(() => setBudgetSaved(false), 2200);
+    }
   };
 
   const shareUrl = buildWhatsAppShareUrl(monthlyWhatsAppText);

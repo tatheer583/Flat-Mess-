@@ -9,9 +9,9 @@ interface ExpensesViewProps {
   state: MessState;
   todayIso: string;
   focusFormSignal: number;
-  onAddExpense: (payload: Omit<Expense, 'id' | 'createdAt'>) => void;
-  onUpdateExpense: (id: string, payload: Omit<Expense, 'id' | 'createdAt'>) => void;
-  onDeleteExpense: (id: string) => void;
+  onAddExpense: (payload: Omit<Expense, 'id' | 'createdAt'>) => Promise<boolean> | void;
+  onUpdateExpense: (id: string, payload: Omit<Expense, 'id' | 'createdAt'>) => Promise<boolean> | void;
+  onDeleteExpense: (id: string) => Promise<boolean> | void;
 }
 
 export function ExpensesView({
@@ -36,12 +36,20 @@ export function ExpensesView({
   const [splitBetweenIds, setSplitBetweenIds] = useState<string[]>(allFlatmateIds);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formNotice, setFormNotice] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [monthFilter, setMonthFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
 
   const amountInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!editingId) {
+      setDate(todayIso);
+    }
+  }, [todayIso, editingId]);
 
   useEffect(() => {
     if (focusFormSignal > 0) {
@@ -129,8 +137,9 @@ export function ExpensesView({
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     const check = validateExpenseInput({
       date,
       amount,
@@ -154,16 +163,24 @@ export function ExpensesView({
       splitBetweenIds,
     };
 
-    if (editingId) {
-      onUpdateExpense(editingId, payload);
-      setFormNotice('Expense updated.');
-    } else {
-      onAddExpense(payload);
-      setFormNotice(`Logged ${formatCurrency(check.parsedAmount, state.currency)} for ${payload.description}.`);
-    }
+    setSubmitting(true);
+    try {
+      const ok = editingId
+        ? await onUpdateExpense(editingId, payload)
+        : await onAddExpense(payload);
+      if (ok === false) return;
 
-    resetForm();
-    window.setTimeout(() => setFormNotice(null), 3000);
+      if (editingId) {
+        setFormNotice('Expense updated.');
+      } else {
+        setFormNotice(`Logged ${formatCurrency(check.parsedAmount, state.currency)} for ${payload.description}.`);
+      }
+
+      resetForm();
+      window.setTimeout(() => setFormNotice(null), 3000);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const startEditing = (exp: Expense) => {
@@ -382,10 +399,17 @@ export function ExpensesView({
 
           <button
             type="submit"
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1B4D3E] text-white text-sm font-medium hover:bg-[#143B2F] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4D3E] cursor-pointer"
+            disabled={submitting}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1B4D3E] text-white text-sm font-medium hover:bg-[#143B2F] disabled:opacity-60 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4D3E] cursor-pointer"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>{editingId ? 'Save Expense Changes' : 'Add Expense'}</span>
+            <span>
+              {submitting
+                ? 'Saving...'
+                : editingId
+                  ? 'Save Expense Changes'
+                  : 'Add Expense'}
+            </span>
           </button>
         </form>
       </section>
@@ -529,24 +553,50 @@ export function ExpensesView({
                         {formatCurrency(exp.amount, state.currency)}
                       </td>
                       <td className="py-3 pl-3 pr-6 text-right whitespace-nowrap align-top">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => startEditing(exp)}
-                            aria-label={`Edit '${exp.description}'`}
-                            className="p-1.5 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-[#F5EFE1] transition-colors cursor-pointer"
-                          >
-                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteExpense(exp.id)}
-                            aria-label={`Delete '${exp.description}'`}
-                            className="p-1.5 rounded-lg text-stone-500 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                        </div>
+                        {confirmDeleteId === exp.id ? (
+                          <div className="inline-flex items-center gap-1 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void onDeleteExpense(exp.id);
+                                setConfirmDeleteId(null);
+                                if (editingId === exp.id) resetForm();
+                              }}
+                              className="px-2 py-1 rounded-md bg-red-600 text-white font-medium hover:bg-red-700 cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2 py-1 rounded-md border border-[#E7DEC9] text-stone-600 hover:bg-[#F5EFE1] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteId(null);
+                                startEditing(exp);
+                              }}
+                              aria-label={`Edit '${exp.description}'`}
+                              className="p-1.5 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-[#F5EFE1] transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(exp.id)}
+                              aria-label={`Delete '${exp.description}'`}
+                              className="p-1.5 rounded-lg text-stone-500 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );

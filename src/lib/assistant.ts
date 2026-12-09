@@ -202,7 +202,7 @@ export function extractGeminiApiError(err: unknown): {
       status: 403,
       code: 'BILLING_REQUIRED',
       message:
-        'Gemini API access requires a billing-enabled API key for this project. Select or update your GEMINI_API_KEY in Settings > Secrets, then retry.',
+        'Gemini API access requires a billing-enabled API key for this project. Update GEMINI_API_KEY in your server .env file, then retry.',
     };
   }
 
@@ -214,7 +214,7 @@ export function extractGeminiApiError(err: unknown): {
       status: 400,
       code: 'API_KEY_INVALID',
       message:
-        'The configured GEMINI_API_KEY is invalid. Check or replace it in Settings > Secrets, then retry.',
+        'The configured GEMINI_API_KEY is invalid. Check or replace it in your server .env file, then retry.',
     };
   }
 
@@ -223,7 +223,7 @@ export function extractGeminiApiError(err: unknown): {
       status: 429,
       code: 'RATE_LIMIT',
       message:
-        'Gemini API quota limit reached. Wait a moment or switch to a billing-enabled API key in Settings > Secrets.',
+        'Gemini API quota limit reached. Wait a moment or switch to a billing-enabled API key in your server .env file.',
     };
   }
 

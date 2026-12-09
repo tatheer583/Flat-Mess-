@@ -34,6 +34,21 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function formatFirestoreErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  const lower = raw.toLowerCase();
+  if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
+    return 'Cloud sync permission denied. Please sign in with a verified Google account.';
+  }
+  if (lower.includes('unavailable') || lower.includes('client is offline')) {
+    return 'Cloud sync is currently offline. Your changes will sync when reconnected.';
+  }
+  if (lower.includes('unauthenticated')) {
+    return 'Your sign-in session expired. Please sign in again to sync.';
+  }
+  return raw || 'Cloud Firestore sync failed.';
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -56,8 +71,8 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  console.error('Firestore Error:', errInfo);
+  throw new Error(formatFirestoreErrorMessage(error));
 }
 
 async function testConnection() {
