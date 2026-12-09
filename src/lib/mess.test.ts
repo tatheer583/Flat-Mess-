@@ -651,3 +651,52 @@ test('workspace backup serializer and validator round-trip cleanly and reject co
   );
   assert.equal(tooFewMembers.ok, false);
 });
+
+test('5-flatmate monthly calculations deduplicate split participants and conserve zero net sum', () => {
+  const flatmates = DEFAULT_FLATMATES; // 5 flatmates
+  const expenses: Expense[] = [
+    {
+      id: 'dup-1',
+      date: '2026-12-03',
+      amount: 1000,
+      paidById: flatmates[0].id,
+      description: 'Groceries with accidental duplicate split id',
+      category: 'Groceries',
+      splitBetweenIds: [flatmates[0].id, flatmates[0].id, flatmates[1].id, flatmates[2].id, flatmates[3].id, flatmates[4].id],
+      createdAt: '2026-12-03T10:00:00Z',
+    },
+    {
+      id: 'dup-2',
+      date: '2026-12-04',
+      amount: 750.5,
+      paidById: flatmates[2].id,
+      description: 'Vegetables & milk',
+      category: 'Vegetables',
+      splitBetweenIds: [flatmates[1].id, flatmates[2].id, flatmates[4].id],
+      createdAt: '2026-12-04T11:00:00Z',
+    },
+  ];
+
+  const summary = calculateMonthlySummary(expenses, flatmates, '2026-12');
+  assert.equal(summary.totalSpent, 1750.5);
+  assert.equal(summary.entryCount, 2);
+
+  const totalPaid = summary.perPerson.reduce((sum, p) => sum + p.totalPaid, 0);
+  const totalShare = summary.perPerson.reduce((sum, p) => sum + p.fairShare, 0);
+  const netSum = summary.perPerson.reduce((sum, p) => sum + p.netBalance, 0);
+  assert.equal(Math.round(totalPaid * 100), 175050);
+  assert.equal(Math.round(totalShare * 100), 175050);
+  assert.equal(Math.round(netSum * 100) || 0, 0);
+
+  // Saqlain (index 0) only split the 1000 item across 5 members => fair share exactly 200
+  assert.equal(summary.perPerson[0].fairShare, 200);
+  assert.equal(summary.perPerson[0].netBalance, 800);
+});
+
+test('toPublicAssetUrl preserves external/data URLs and handles local asset paths', async () => {
+  const { toPublicAssetUrl } = await import('./dishImages');
+  assert.equal(toPublicAssetUrl('https://example.com/a.jpg'), 'https://example.com/a.jpg');
+  assert.equal(toPublicAssetUrl('data:image/jpeg;base64,abc'), 'data:image/jpeg;base64,abc');
+  assert.equal(toPublicAssetUrl('/api/uploads/dish.jpg'), '/api/uploads/dish.jpg');
+  assert.match(toPublicAssetUrl('/src/assets/images/dish_daal_1795465856042.jpg'), /src\/assets\/images\/dish_daal_1795465856042\.jpg$/);
+});
