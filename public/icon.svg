@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Flat Mess icon">
+  <rect width="512" height="512" rx="112" fill="#1B4D3E"/>
+  <rect x="28" y="28" width="456" height="456" rx="88" fill="none" stroke="#E7DEC9" stroke-opacity="0.35" stroke-width="10"/>
+  <g fill="none" stroke="#FBF6EB" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M160 328h192a24 24 0 0 0 24-24v-28H136v28a24 24 0 0 0 24 24Z"/>
+    <path d="M124 276h264"/>
+    <path d="M176 276a80 80 0 0 1 160 0"/>
+    <path d="M256 172v24"/>
+    <path d="M220 144c0-18 14-24 14-42"/>
+    <path d="M292 144c0-18 14-24 14-42"/>
+    <path d="M180 376h152"/>
+  </g>
+</svg>

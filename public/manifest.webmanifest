@@ -1,0 +1,18 @@
+{
+  "name": "Flat Mess — Menu, Cook Rota & Expenses",
+  "short_name": "Flat Mess",
+  "description": "Shared weekly menu, rotating cook schedule, expense splitting, monthly settlements, and reminders for flatmates.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FBF6EB",
+  "theme_color": "#1B4D3E",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
