@@ -6,11 +6,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   ExternalLink,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { copyTextToClipboard } from '../lib/clipboard';
 import { formatMonthLabel, getMonthKeyFromIso, shiftMonthKey } from '../lib/dates';
+import { buildMonthlyLedgerCsv, triggerTextFileDownload } from '../lib/export';
 import {
   calculateMonthlySummary,
   evaluateMonthlyBudget,
@@ -80,6 +82,22 @@ export function MonthSummaryView({
     await copyTextToClipboard(monthlyWhatsAppText);
     setCopiedSummary(true);
     window.setTimeout(() => setCopiedSummary(false), 2200);
+  };
+
+  const handleExportCsv = () => {
+    const csv = buildMonthlyLedgerCsv({
+      flatName: state.flatName,
+      monthKey: selectedMonth,
+      currency: state.currency,
+      expenses: state.expenses,
+      flatmates: state.flatmates,
+    });
+    const safeFlat = state.flatName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'flat-mess';
+    triggerTextFileDownload(
+      `${safeFlat}-${selectedMonth}.csv`,
+      csv,
+      'text/csv;charset=utf-8',
+    );
   };
 
   const handleSaveBudget = async (e: FormEvent) => {
@@ -201,6 +219,15 @@ export function MonthSummaryView({
               <ExternalLink className="w-4 h-4" aria-hidden="true" />
               <span>Share on WhatsApp</span>
             </a>
+
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-700 text-sm font-medium hover:bg-[#F5EFE1] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-4 h-4" aria-hidden="true" />
+              <span>Export CSV</span>
+            </button>
           </div>
         </div>
 

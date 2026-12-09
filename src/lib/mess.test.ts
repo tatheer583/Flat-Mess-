@@ -585,3 +585,34 @@ test('local mess assistant answers cook turn, recipes, budget, and category ques
   assert.match(categoryReply, /Meat & Poultry/);
   assert.match(categoryReply, /Practical Mess Savings Tips:/);
 });
+
+test('buildMonthlyLedgerCsv escapes special characters and includes balances and settlements', async () => {
+  const { buildMonthlyLedgerCsv } = await import('./export');
+  const flatmates = DEFAULT_FLATMATES.slice(0, 3);
+  const expenses: Expense[] = [
+    {
+      id: 'csv-1',
+      date: '2026-12-02',
+      amount: 1500,
+      paidById: flatmates[0].id,
+      description: 'Chicken, "fresh" tomatoes & oil',
+      category: 'Meat & Poultry',
+      splitBetweenIds: flatmates.map((f) => f.id),
+      createdAt: '2026-12-02T09:00:00Z',
+    },
+  ];
+
+  const csv = buildMonthlyLedgerCsv({
+    flatName: 'Flat 4B Mess',
+    monthKey: '2026-12',
+    currency: 'Rs.',
+    expenses,
+    flatmates,
+  });
+
+  assert.match(csv, /"Chicken, ""fresh"" tomatoes & oil"/);
+  assert.match(csv, /TOTAL SPENT,,,1 entries,1500\.00/);
+  assert.match(csv, /Per-Person Summary/);
+  assert.match(csv, /Settlement Plan/);
+  assert.match(csv, /500\.00/);
+});
