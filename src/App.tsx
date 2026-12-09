@@ -179,6 +179,20 @@ export default function App() {
     });
   }, []);
 
+  // Desktop keyboard shortcuts: Alt+1..5 switches main tabs quickly
+  useEffect(() => {
+    const handleTabShortcut = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      const idx = Number(e.key) - 1;
+      if (idx >= 0 && idx < NAV_ITEMS.length) {
+        e.preventDefault();
+        setActiveTab(NAV_ITEMS[idx].id);
+      }
+    };
+    window.addEventListener('keydown', handleTabShortcut);
+    return () => window.removeEventListener('keydown', handleTabShortcut);
+  }, []);
+
   const getInitialServerState = useCallback(() => {
     if (!initialFetchPromiseRef.current) {
       initialFetchPromiseRef.current = fetchMessState();

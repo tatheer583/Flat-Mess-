@@ -59,6 +59,22 @@ export function MessAssistantDrawer({
   const [hasCustomKey, setHasCustomKey] = useState(() => Boolean(readUserGeminiApiKey()));
   const [keySavedNotice, setKeySavedNotice] = useState(false);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 120);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.clearTimeout(focusTimer);
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen && threadEndRef.current) {
@@ -451,6 +467,7 @@ export function MessAssistantDrawer({
                   Ask Mess Assistant
                 </label>
                 <input
+                  ref={inputRef}
                   id="mess-assistant-input"
                   type="text"
                   value={draft}
