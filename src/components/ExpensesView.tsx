@@ -1,14 +1,31 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { Lock, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { formatCompactDate, formatMonthLabel, getMonthKeyFromIso } from '../lib/dates';
 import { formatCurrency, validateExpenseInput } from '../lib/expenses';
-import { EXPENSE_CATEGORIES, type Expense, type ExpenseCategory, type MessState } from '../lib/types';
+import { canModifyExpense, getEatingFlatmateIds } from '../lib/groupAuth';
+import {
+  EXPENSE_CATEGORIES,
+  type Expense,
+  type ExpenseCategory,
+  type GroupRole,
+  type MessState,
+} from '../lib/types';
 import { ExpenseTrendGraph } from './ExpenseTrendGraph';
+
+export interface ExpensePrefillDraft {
+  id: number;
+  description: string;
+  category: ExpenseCategory;
+}
 
 interface ExpensesViewProps {
   state: MessState;
   todayIso: string;
   focusFormSignal: number;
+  currentUid?: string | null;
+  currentRole?: GroupRole | null;
+  activeFlatmateId?: string | null;
+  prefillDraft?: ExpensePrefillDraft | null;
   onAddExpense: (payload: Omit<Expense, 'id' | 'createdAt'>) => Promise<boolean> | void;
   onUpdateExpense: (id: string, payload: Omit<Expense, 'id' | 'createdAt'>) => Promise<boolean> | void;
   onDeleteExpense: (id: string) => Promise<boolean> | void;
@@ -18,6 +35,10 @@ export function ExpensesView({
   state,
   todayIso,
   focusFormSignal,
+  currentUid = null,
+  currentRole = 'admin',
+  activeFlatmateId = null,
+  prefillDraft = null,
   onAddExpense,
   onUpdateExpense,
   onDeleteExpense,
@@ -30,10 +51,19 @@ export function ExpensesView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [date, setDate] = useState(todayIso);
   const [amount, setAmount] = useState('');
-  const [paidById, setPaidById] = useState(state.flatmates[0]?.id ?? '');
+  const [paidById, setPaidById] = useState(
+    activeFlatmateId && allFlatmateIds.includes(activeFlatmateId)
+      ? activeFlatmateId
+      : state.flatmates[0]?.id ?? '',
+  );
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<ExpenseCategory>('Groceries');
   const [splitBetweenIds, setSplitBetweenIds] = useState<string[]>(allFlatmateIds);
+
+  const eatingIdsForDate = useMemo(
+    () => getEatingFlatmateIds(state.flatmates, state.mealAttendance, date),
+    [state.flatmates, state.mealAttendance, date],
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formNotice, setFormNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -56,6 +86,24 @@ export function ExpensesView({
       amountInputRef.current?.focus();
     }
   }, [focusFormSignal]);
+
+  useEffect(() => {
+    if (prefillDraft && !editingId) {
+      setDescription(prefillDraft.description);
+      setCategory(prefillDraft.category);
+      setDate(todayIso);
+      if (activeFlatmateId && allFlatmateIds.includes(activeFlatmateId)) {
+        setPaidById(activeFlatmateId);
+      }
+      amountInputRef.current?.focus();
+    }
+  }, [prefillDraft, editingId, todayIso, activeFlatmateId, allFlatmateIds]);
+
+  useEffect(() => {
+    if (!editingId && activeFlatmateId && allFlatmateIds.includes(activeFlatmateId)) {
+      setPaidById(activeFlatmateId);
+    }
+  }, [activeFlatmateId, allFlatmateIds, editingId]);
 
   // Keep split selection synced if flatmates change while not editing
   useEffect(() => {
@@ -349,6 +397,19 @@ export function ExpensesView({
                 Split between ({splitBetweenIds.length}/{state.flatmates.length})
               </legend>
               <div className="flex items-center gap-3 text-xs">
+                {eatingIdsForDate.length > 0 &&
+                eatingIdsForDate.length < allFlatmateIds.length ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSplitBetweenIds(eatingIdsForDate);
+                      setErrors((p) => ({ ...p, splitBetweenIds: '' }));
+                    }}
+                    className="text-amber-700 hover:underline font-medium cursor-pointer"
+                  >
+                    Eating ({eatingIdsForDate.length})
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => {
@@ -530,6 +591,7 @@ export function ExpensesView({
                     splitNames.length === state.flatmates.length
                       ? `All ${state.flatmates.length}`
                       : splitNames.join(', ');
+                  const editable = canModifyExpense(exp, currentUid, currentRole);
 
                   return (
                     <tr key={exp.id} className="hover:bg-[#F5EFE1]/70 transition-colors">
@@ -544,6 +606,12 @@ export function ExpensesView({
                           <span>{exp.category}</span>
                           <span aria-hidden="true"> · </span>
                           <span>Split: {splitSummary}</span>
+                          {exp.createdByName ? (
+                            <>
+                              <span aria-hidden="true"> · </span>
+                              <span>Logged by {exp.createdByName}</span>
+                            </>
+                          ) : null}
                         </div>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap text-stone-700 align-top">
@@ -553,7 +621,15 @@ export function ExpensesView({
                         {formatCurrency(exp.amount, state.currency)}
                       </td>
                       <td className="py-3 pl-3 pr-6 text-right whitespace-nowrap align-top">
-                        {confirmDeleteId === exp.id ? (
+                        {!editable ? (
+                          <span
+                            title="Only Flat Admin or the member who logged this expense can edit or delete it"
+                            className="inline-flex items-center gap-1 text-[11px] text-stone-400"
+                          >
+                            <Lock className="w-3 h-3" aria-hidden="true" />
+                            <span>Locked</span>
+                          </span>
+                        ) : confirmDeleteId === exp.id ? (
                           <div className="inline-flex items-center gap-1 text-xs">
                             <button
                               type="button"

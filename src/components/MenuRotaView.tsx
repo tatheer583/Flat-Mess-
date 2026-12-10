@@ -24,6 +24,7 @@ import { DishImage } from './DishImage';
 
 interface MenuRotaViewProps {
   state: MessState;
+  isAdmin?: boolean;
   onSaveMenuAndSettings: (patch: {
     flatName: string;
     currency: string;
@@ -40,6 +41,7 @@ interface MenuRotaViewProps {
 
 export function MenuRotaView({
   state,
+  isAdmin = true,
   onSaveMenuAndSettings,
   onResetToSample,
   onImportWorkspace,
@@ -162,6 +164,7 @@ export function MenuRotaView({
 
   const handleSaveAll = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) return;
     const cleanedFlatmates = flatmates
       .map((f) => ({ ...f, name: f.name.trim(), phone: f.phone.trim() }))
       .filter((f) => f.name.length > 0);
@@ -248,53 +251,61 @@ export function MenuRotaView({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {confirmReset ? (
-            <div className="inline-flex items-center gap-2 text-xs">
-              <span className="text-stone-600">Restore sample flat data?</span>
-              <button
-                type="button"
-                onClick={() => {
-                  onResetToSample();
-                  setConfirmReset(false);
-                }}
-                className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white font-medium hover:bg-red-700 cursor-pointer"
-              >
-                Confirm reset
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmReset(false)}
-                className="px-2.5 py-1.5 rounded-lg border border-[#E7DEC9] text-stone-700 hover:bg-[#F5EFE1] cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
+          {!isAdmin ? (
+            <span className="px-3 py-1.5 rounded-lg bg-[#F5EFE1] border border-[#E7DEC9] text-xs font-medium text-stone-600">
+              View-only for Members · Flat Admin edits menu &amp; rota
+            </span>
           ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmReset(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-700 text-xs font-medium hover:bg-[#F5EFE1] whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
-            >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Reset sample data</span>
-            </button>
-          )}
+            <>
+              {confirmReset ? (
+                <div className="inline-flex items-center gap-2 text-xs">
+                  <span className="text-stone-600">Restore sample flat data?</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetToSample();
+                      setConfirmReset(false);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white font-medium hover:bg-red-700 cursor-pointer"
+                  >
+                    Confirm reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(false)}
+                    className="px-2.5 py-1.5 rounded-lg border border-[#E7DEC9] text-stone-700 hover:bg-[#F5EFE1] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-700 text-xs font-medium hover:bg-[#F5EFE1] whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Reset sample data</span>
+                </button>
+              )}
 
-          <motion.button
-            type="submit"
-            whileHover={{ scale: 1.015 }}
-            whileTap={{ scale: 0.98 }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1B4D3E] text-white text-sm font-medium hover:bg-[#143B2F] transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
-          >
-            {savedNotice ? (
-              <>
-                <Check className="w-4 h-4" aria-hidden="true" />
-                <span>Saved</span>
-              </>
-            ) : (
-              <span>Save Menu &amp; Order</span>
-            )}
-          </motion.button>
+              <motion.button
+                type="submit"
+                whileHover={{ scale: 1.015 }}
+                whileTap={{ scale: 0.98 }}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1B4D3E] text-white text-sm font-medium hover:bg-[#143B2F] transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+              >
+                {savedNotice ? (
+                  <>
+                    <Check className="w-4 h-4" aria-hidden="true" />
+                    <span>Saved</span>
+                  </>
+                ) : (
+                  <span>Save Menu &amp; Order</span>
+                )}
+              </motion.button>
+            </>
+          )}
         </div>
       </div>
 
@@ -598,7 +609,7 @@ export function MenuRotaView({
                   <Download className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
                   <span>Export Backup</span>
                 </button>
-                {onImportWorkspace ? (
+                {isAdmin && onImportWorkspace ? (
                   <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E7DEC9] bg-[#F5EFE1] text-stone-800 text-xs font-medium hover:bg-[#EFE7D4] cursor-pointer">
                     <Upload className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
                     <span>Import Backup</span>

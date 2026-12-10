@@ -30,6 +30,7 @@ import { DishImage } from './DishImage';
 interface DishMethodModalProps {
   dayMenu: DayMenu | null;
   cookName?: string | null;
+  canEdit?: boolean;
   onClose: () => void;
   onSaveMethod: (dayKey: DayKey, method: DishCookingMethod) => Promise<void> | void;
 }
@@ -44,6 +45,7 @@ const INGREDIENT_CATEGORIES: Array<NonNullable<DishIngredient['category']>> = [
 export function DishMethodModal({
   dayMenu,
   cookName,
+  canEdit = true,
   onClose,
   onSaveMethod,
 }: DishMethodModalProps) {
@@ -324,14 +326,16 @@ export function DishMethodModal({
                     )}
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={handleStartEdit}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1B4D3E] text-white text-xs font-medium hover:bg-[#143B2F] whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Edit Method</span>
-                  </button>
+                  {canEdit ? (
+                    <button
+                      type="button"
+                      onClick={handleStartEdit}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1B4D3E] text-white text-xs font-medium hover:bg-[#143B2F] whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Edit Method</span>
+                    </button>
+                  ) : null}
                 </div>
               </div>
             ) : null}

@@ -29,6 +29,7 @@ const TIMEZONE_OPTIONS = [
 interface RemindersViewProps {
   state: MessState;
   todayIso: string;
+  isAdmin?: boolean;
   onUpdateReminderConfig: (config: ReminderConfig) => Promise<boolean> | void;
   onLogReminder: (entry: Omit<ReminderLogEntry, 'id' | 'sentAt'>) => void;
   onMergeReminderLogs: (reminderLogs: ReminderLogEntry[]) => void;
@@ -37,6 +38,7 @@ interface RemindersViewProps {
 export function RemindersView({
   state,
   todayIso,
+  isAdmin = true,
   onUpdateReminderConfig,
   onLogReminder,
   onMergeReminderLogs,
@@ -136,6 +138,7 @@ export function RemindersView({
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) return;
     const normalized: ReminderConfig = {
       ...config,
       dailyTime: config.morningTime,
@@ -397,19 +400,25 @@ export function RemindersView({
             </label>
 
             <div className="pt-2 flex flex-wrap items-center gap-3">
-              <button
-                type="submit"
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1B4D3E] text-white text-sm font-medium hover:bg-[#143B2F] transition-colors cursor-pointer"
-              >
-                {savedConfig ? (
-                  <>
-                    <Check className="w-4 h-4" aria-hidden="true" />
-                    <span>Schedule saved</span>
-                  </>
-                ) : (
-                  <span>Save Schedule</span>
-                )}
-              </button>
+              {isAdmin ? (
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1B4D3E] text-white text-sm font-medium hover:bg-[#143B2F] transition-colors cursor-pointer"
+                >
+                  {savedConfig ? (
+                    <>
+                      <Check className="w-4 h-4" aria-hidden="true" />
+                      <span>Schedule saved</span>
+                    </>
+                  ) : (
+                    <span>Save Schedule</span>
+                  )}
+                </button>
+              ) : (
+                <span className="px-3 py-1.5 rounded-lg bg-[#F5EFE1] border border-[#E7DEC9] text-xs font-medium text-stone-600">
+                  Schedule managed by Flat Admin
+                </span>
+              )}
 
               <button
                 type="button"

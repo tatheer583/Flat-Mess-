@@ -188,8 +188,18 @@ export function parseWorkspaceBackup(
         ? candidate.rotaStartDate
         : fallback.rotaStartDate,
     cookOverrides,
+    mealAttendance:
+      candidate.mealAttendance && typeof candidate.mealAttendance === 'object'
+        ? candidate.mealAttendance
+        : {},
     weeklyMenu,
     expenses,
+    settlementPayments: Array.isArray(candidate.settlementPayments)
+      ? candidate.settlementPayments
+      : [],
+    groceryItems: Array.isArray(candidate.groceryItems)
+      ? candidate.groceryItems
+      : [],
     reminderConfig: {
       ...fallback.reminderConfig,
       ...(rc && typeof rc === 'object' ? rc : {}),

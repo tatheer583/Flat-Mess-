@@ -8,6 +8,8 @@ import {
   ExternalLink,
   RotateCcw,
   Share2,
+  ShoppingBasket,
+  Users,
   Utensils,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -20,16 +22,26 @@ import {
   formatDailyWhatsAppMessage,
   formatPersonalCookAlert,
 } from '../lib/messages';
+import { getEatingFlatmateIds } from '../lib/groupAuth';
 import { getSevenDayRota } from '../lib/rota';
-import type { DayKey, MessState, ReminderLogEntry } from '../lib/types';
+import type { DayKey, GroupMember, MessState, ReminderLogEntry } from '../lib/types';
 import { DishImage } from './DishImage';
 
 interface TodayViewProps {
   state: MessState;
   todayIso: string;
+  isAdmin?: boolean;
+  currentMember?: GroupMember | null;
+  onToggleAttendance?: (
+    dateIso: string,
+    flatmateId: string,
+    eating: boolean,
+  ) => void;
   onSwapCook: (date: string, flatmateId: string | null) => void;
   onLogReminder: (entry: Omit<ReminderLogEntry, 'id' | 'sentAt'>) => void;
-  onGoToTab: (tab: 'today' | 'expenses' | 'menu' | 'month' | 'reminders') => void;
+  onGoToTab: (
+    tab: 'today' | 'expenses' | 'menu' | 'month' | 'reminders' | 'group',
+  ) => void;
   onUploadDishPhoto: (dayKey: DayKey, file: File) => Promise<void>;
   onOpenMethod: (dayKey: DayKey, cookName?: string) => void;
 }
@@ -37,6 +49,9 @@ interface TodayViewProps {
 export function TodayView({
   state,
   todayIso,
+  isAdmin = true,
+  currentMember,
+  onToggleAttendance,
   onSwapCook,
   onLogReminder,
   onGoToTab,
@@ -76,8 +91,32 @@ export function TodayView({
         state.expenses,
         state.flatmates,
         currentMonthKey,
+        state.settlementPayments ?? [],
       ),
-    [state.expenses, state.flatmates, currentMonthKey],
+    [state.expenses, state.flatmates, currentMonthKey, state.settlementPayments],
+  );
+
+  const eatingIdsToday = useMemo(
+    () => getEatingFlatmateIds(state.flatmates, state.mealAttendance, todayIso),
+    [state.flatmates, state.mealAttendance, todayIso],
+  );
+
+  const myFlatmateId = currentMember?.flatmateId ?? null;
+  const myNextTurn = useMemo(() => {
+    if (!myFlatmateId) return null;
+    const idx = rota.findIndex((row) => row.cook?.id === myFlatmateId);
+    if (idx < 0) return null;
+    return { daysAway: idx, row: rota[idx] };
+  }, [myFlatmateId, rota]);
+
+  const myPersonSummary = useMemo(() => {
+    if (!myFlatmateId) return null;
+    return monthSummary.perPerson.find((p) => p.id === myFlatmateId) ?? null;
+  }, [myFlatmateId, monthSummary.perPerson]);
+
+  const pendingGroceryCount = useMemo(
+    () => (state.groceryItems ?? []).filter((item) => !item.bought).length,
+    [state.groceryItems],
   );
 
   const cookName = todayEntry?.cook?.name ?? 'Unassigned';
@@ -215,6 +254,72 @@ export function TodayView({
 
   return (
     <div className="space-y-8">
+      {/* Personalized Member Status Strip */}
+      {currentMember ? (
+        <section className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs text-xs">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-semibold text-stone-900">
+              Assalam-o-Alaikum, {currentMember.displayName}
+            </span>
+            <span className="text-stone-400" aria-hidden="true">·</span>
+            {myNextTurn ? (
+              <span className="text-[#1B4D3E] font-medium">
+                {myNextTurn.daysAway === 0
+                  ? 'You are on cooking duty today!'
+                  : myNextTurn.daysAway === 1
+                    ? 'Your cooking turn is tomorrow'
+                    : `Your next turn: ${myNextTurn.row.weekdayName} (in ${myNextTurn.daysAway} days)`}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onGoToTab('group')}
+                className="text-amber-700 hover:underline font-medium cursor-pointer"
+              >
+                Link your rota name in Group tab
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {myPersonSummary ? (
+              <button
+                type="button"
+                onClick={() => onGoToTab('month')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F5EFE1] border border-[#E7DEC9] text-stone-800 hover:bg-[#EFE7D4] cursor-pointer"
+              >
+                <span className="text-stone-500">Your balance:</span>
+                <span
+                  className={`font-mono tabular-nums font-semibold ${
+                    myPersonSummary.netBalance > 0.01
+                      ? 'text-[#1B4D3E]'
+                      : myPersonSummary.netBalance < -0.01
+                        ? 'text-red-700'
+                        : 'text-stone-700'
+                  }`}
+                >
+                  {myPersonSummary.netBalance > 0.01 ? '+' : ''}
+                  {formatCurrency(myPersonSummary.netBalance, state.currency)}
+                </span>
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={() => onGoToTab('group')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F5EFE1] border border-[#E7DEC9] text-stone-800 hover:bg-[#EFE7D4] cursor-pointer"
+            >
+              <ShoppingBasket className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
+              <span>
+                {pendingGroceryCount > 0
+                  ? `${pendingGroceryCount} grocery item${pendingGroceryCount === 1 ? '' : 's'} needed`
+                  : 'Grocery list clear'}
+              </span>
+            </button>
+          </div>
+        </section>
+      ) : null}
+
       {/* Focal Anchor: Split Editorial Kitchen Hero + Dish Photography */}
       <motion.section
         initial={{ opacity: 0, y: 8 }}
@@ -409,18 +514,20 @@ export function TodayView({
                   <span>Method</span>
                 </button>
 
-                <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E7DEC9] bg-[#F5EFE1] text-stone-800 text-xs font-medium hover:bg-[#EFE7D4] transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]">
-                  <Camera className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
-                  <span>{uploadingPhoto ? 'Uploading...' : 'Share your picture'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    disabled={uploadingPhoto}
-                    onChange={handleFileSelected}
-                    className="sr-only"
-                    aria-label="Upload or share your dish picture"
-                  />
-                </label>
+                {isAdmin ? (
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E7DEC9] bg-[#F5EFE1] text-stone-800 text-xs font-medium hover:bg-[#EFE7D4] transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]">
+                    <Camera className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
+                    <span>{uploadingPhoto ? 'Uploading...' : 'Share your picture'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingPhoto}
+                      onChange={handleFileSelected}
+                      className="sr-only"
+                      aria-label="Upload or share your dish picture"
+                    />
+                  </label>
+                ) : null}
               </div>
 
               <button
@@ -507,6 +614,62 @@ export function TodayView({
           </div>
         </div>
       </motion.section>
+
+      {/* Today's Meal Attendance ("Who's Eating Today?") */}
+      {onToggleAttendance ? (
+        <section className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl px-6 py-4 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-[#1B4D3E]" aria-hidden="true" />
+              <div>
+                <h2 className="text-sm font-semibold text-stone-900">
+                  Who&apos;s Eating Today?
+                </h2>
+                <p className="text-xs text-stone-500">
+                  Tap a name if someone is out/skipping so {cookName} knows exact headcount
+                </p>
+              </div>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-[#1B4D3E]/10 text-[#1B4D3E] text-xs font-semibold font-mono tabular-nums">
+              {eatingIdsToday.length} / {state.flatmates.length} eating
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {state.flatmates.map((fm) => {
+              const isEating = eatingIdsToday.includes(fm.id);
+              const isMe = fm.id === myFlatmateId;
+              return (
+                <button
+                  key={fm.id}
+                  type="button"
+                  aria-pressed={isEating}
+                  onClick={() => onToggleAttendance(todayIso, fm.id, !isEating)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                    isEating
+                      ? 'border-[#1B4D3E] bg-[#1B4D3E]/10 text-[#1B4D3E]'
+                      : 'border-[#E7DEC9] bg-[#F5EFE1] text-stone-500 line-through'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      isEating ? 'bg-[#1B4D3E]' : 'bg-stone-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>{fm.name}</span>
+                  {isMe ? (
+                    <span className="text-[10px] opacity-75 no-underline">(You)</span>
+                  ) : null}
+                  <span className="text-[10px] opacity-75">
+                    {isEating ? 'In' : 'Out'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
 
       {/* Rolling 7-Day Rota with Dish Thumbnails & WhatsApp Message Preview */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
