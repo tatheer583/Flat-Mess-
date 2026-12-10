@@ -9,14 +9,12 @@ AI and WhatsApp integrations.
 
 ## Features
 
-- **Today dashboard** — See today's cook, lunch and dinner, and kitchen duties
-  at a glance.
-- **Menu and rota** — Plan a seven-day menu, follow the rotating cook
-  schedule, and handle date-specific cook changes.
-- **Shared expenses** — Record and categorize purchases, choose who paid and
-  who shares each cost, and keep a running household ledger.
-- **Monthly summaries & CSV export** — Review spending, budget progress, per-person
-  balances, minimum-transfer settlements, and export monthly RFC-4180 CSV reports.
+- **Secure member login & shared group sync** — Mandatory Member Login Name + Password gate powered by Firebase Authentication and invite-protected Cloud Firestore rules. Every flatmate gets their own password, joins via a secret Group Invite Passcode, and stays in real-time sync with Admin/Member roles and join-lock controls.
+- **Today dashboard & meal attendance** — See today's cook, lunch and dinner, kitchen duties, personal next-turn countdown, and live "Who's Eating Today?" In/Out headcount toggles.
+- **Menu and rota** — Plan a seven-day menu, follow the rotating cook schedule, and handle date-specific cook changes.
+- **Shared expenses & audit trail** — Record and categorize purchases, split among all or only members eating today, see who logged each entry, and restrict edits/deletes to the Flat Admin or creator.
+- **Monthly summaries, settlement tracking & CSV export** — Review spending, budget progress, per-person balances, minimum-transfer settlements, mark transfers as Paid (Cash / JazzCash / EasyPaisa / Bank), and export monthly RFC-4180 CSV reports.
+- **Shared grocery & supplies list** — Live pantry checklist where any member adds needed items, ticks them off while shopping, and converts bought items into an expense in one click.
 - **Reminders** — Prepare or schedule cooking-day messages, with optional
   WhatsApp Cloud API delivery.
 - **Mess Assistant** — Instant built-in assistant grounded in your live menu,
@@ -59,17 +57,15 @@ synchronized with Firebase.
 
 ## Configuration
 
-### Firebase (Google sign-in and cloud sync)
+### Firebase (Member Login, Shared Group Sync & Security Rules)
 
-The Firebase web-app configuration is read from
-[`firebase-applet-config.json`](./firebase-applet-config.json). To use Google
-sign-in and cloud sync in your own Firebase project:
+See [`DEPLOYMENT.md`](./DEPLOYMENT.md) for the complete 5-step setup guide for connecting your own Firebase project and GitHub Pages deployment.
 
-1. Replace the web-app configuration with your Firebase project's values.
-2. Enable Google as a sign-in provider in Firebase Authentication.
-3. Create or select a Cloud Firestore database and deploy
-   [`firestore.rules`](./firestore.rules).
-4. Add the URL you use to Firebase Authentication's authorized domains.
+Firebase config is read from `VITE_FIREBASE_*` environment variables (in `.env` or GitHub Actions Variables) with fallback to [`firebase-applet-config.json`](./firebase-applet-config.json):
+
+1. Enable **Email/Password** (and optionally **Google**) under **Firebase Console → Authentication → Sign-in method**.
+2. Create a Cloud Firestore database and publish [`firestore.rules`](./firestore.rules).
+3. Add your deployment hostname (e.g. `tatheer583.github.io`) under **Authentication → Settings → Authorized domains**.
 
 Firebase web configuration identifies the project; enforce access with
 Authentication and Firestore Security Rules. Never put service-account

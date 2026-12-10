@@ -8,11 +8,14 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isSignedInVerified() {
-      return request.auth != null && request.auth.token.email_verified == true;
+    function isSignedIn() {
+      return request.auth != null;
     }
 
     function incoming() {
@@ -23,17 +26,64 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function flatDoc(flatId) {
+      return /databases/$(database)/documents/flats/$(flatId);
+    }
+
+    function memberDoc(flatId, uid) {
+      return /databases/$(database)/documents/flats/$(flatId)/members/$(uid);
+    }
+
+    function inviteDoc(flatId) {
+      return /databases/$(database)/documents/flats/$(flatId)/meta/invite;
+    }
+
+    function isFlatOwner(flatId) {
+      return isSignedIn()
+        && exists(flatDoc(flatId))
+        && get(flatDoc(flatId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isFlatMember(flatId) {
+      return isSignedIn()
+        && exists(memberDoc(flatId, request.auth.uid))
+        && get(memberDoc(flatId, request.auth.uid)).data.status == 'active';
+    }
+
+    function isFlatAdmin(flatId) {
+      return isSignedIn()
+        && (
+          isFlatOwner(flatId)
+          || (
+            exists(memberDoc(flatId, request.auth.uid))
+            && get(memberDoc(flatId, request.auth.uid)).data.status == 'active'
+            && get(memberDoc(flatId, request.auth.uid)).data.role == 'admin'
+          )
+        );
+    }
+
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'email', 'createdAt'])
-        && data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'username',
+          'displayName',
+          'activeFlatId',
+          'createdAt',
+          'updatedAt'
+        ])
         && data.uid is string
         && data.uid == request.auth.uid
         && data.uid.size() <= 128
         && data.email is string
         && data.email.size() >= 3
         && data.email.size() <= 254
+        && (!('username' in data) || (data.username is string && data.username.size() >= 1 && data.username.size() <= 64))
         && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100))
-        && data.createdAt is timestamp;
+        && (!('activeFlatId' in data) || data.activeFlatId == null || isValidId(data.activeFlatId))
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidFlatWorkspace(data) {
@@ -57,12 +107,13 @@ service cloud.firestore {
           'flatmates',
           'weeklyMenu',
           'cookOverrides',
+          'mealAttendance',
           'reminderConfig',
           'createdAt',
           'updatedAt'
         ])
         && data.ownerUid is string
-        && data.ownerUid == request.auth.uid
+        && data.ownerUid.size() >= 1
         && data.ownerUid.size() <= 128
         && data.flatName is string
         && data.flatName.size() >= 1
@@ -84,14 +135,58 @@ service cloud.firestore {
         && data.weeklyMenu.size() == 7
         && data.weeklyMenu[0] is map
         && (!('cookOverrides' in data) || data.cookOverrides is map)
+        && (!('mealAttendance' in data) || data.mealAttendance is map)
         && (!('reminderConfig' in data) || data.reminderConfig is map)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
+    function isValidInviteConfig(data) {
+      return data.keys().hasAll(['inviteCode', 'allowJoin', 'rotatedAt', 'updatedByUid'])
+        && data.keys().hasOnly(['inviteCode', 'allowJoin', 'rotatedAt', 'updatedByUid'])
+        && data.inviteCode is string
+        && data.inviteCode.size() >= 6
+        && data.inviteCode.size() <= 32
+        && data.allowJoin is bool
+        && data.rotatedAt is timestamp
+        && data.updatedByUid is string
+        && data.updatedByUid == request.auth.uid;
+    }
+
+    function isValidMemberRecord(data) {
+      return data.keys().hasAll(['uid', 'username', 'displayName', 'role', 'status', 'joinedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'username',
+          'displayName',
+          'flatmateId',
+          'role',
+          'status',
+          'inviteCode',
+          'joinedAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.username is string
+        && data.username.size() >= 1
+        && data.username.size() <= 64
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && (!('flatmateId' in data) || data.flatmateId == null || (data.flatmateId is string && data.flatmateId.size() <= 64))
+        && data.role in ['admin', 'member']
+        && data.status in ['active', 'revoked']
+        && (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.size() <= 32))
+        && data.joinedAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
     function isValidExpenseRecord(data) {
       return data.keys().hasAll([
-          'ownerUid',
+          'createdByUid',
+          'createdByName',
           'date',
           'amount',
           'paidById',
@@ -102,6 +197,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerUid',
+          'createdByUid',
+          'createdByName',
           'date',
           'amount',
           'paidById',
@@ -110,9 +207,13 @@ service cloud.firestore {
           'splitBetweenIds',
           'createdAt'
         ])
-        && data.ownerUid is string
-        && data.ownerUid == request.auth.uid
-        && data.ownerUid.size() <= 128
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128))
+        && data.createdByUid is string
+        && data.createdByUid.size() >= 1
+        && data.createdByUid.size() <= 128
+        && data.createdByName is string
+        && data.createdByName.size() >= 1
+        && data.createdByName.size() <= 100
         && data.date is string
         && data.date.size() == 10
         && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
@@ -126,8 +227,6 @@ service cloud.firestore {
         && data.description.size() >= 2
         && data.description.size() <= 200
         && data.category is string
-        && data.category.size() >= 1
-        && data.category.size() <= 40
         && data.category in [
           'Groceries',
           'Meat & Poultry',
@@ -144,13 +243,111 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidSettlementPayment(data) {
+      return data.keys().hasAll([
+          'monthKey',
+          'date',
+          'fromId',
+          'toId',
+          'amount',
+          'method',
+          'createdByUid',
+          'createdByName',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'monthKey',
+          'date',
+          'fromId',
+          'toId',
+          'amount',
+          'method',
+          'note',
+          'createdByUid',
+          'createdByName',
+          'createdAt'
+        ])
+        && data.monthKey is string
+        && data.monthKey.matches('^\\d{4}-\\d{2}$')
+        && data.date is string
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.fromId is string
+        && data.fromId.size() >= 1
+        && data.fromId.size() <= 64
+        && data.toId is string
+        && data.toId.size() >= 1
+        && data.toId.size() <= 64
+        && data.fromId != data.toId
+        && data.amount is number
+        && data.amount > 0
+        && data.amount <= 1000000
+        && data.method in ['Cash', 'JazzCash', 'EasyPaisa', 'Bank Transfer', 'Other']
+        && (!('note' in data) || (data.note is string && data.note.size() <= 160))
+        && data.createdByUid is string
+        && data.createdByUid.size() <= 128
+        && data.createdByName is string
+        && data.createdByName.size() >= 1
+        && data.createdByName.size() <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGroceryItem(data) {
+      return data.keys().hasAll([
+          'name',
+          'category',
+          'bought',
+          'addedByUid',
+          'addedByName',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'name',
+          'quantity',
+          'category',
+          'bought',
+          'addedByUid',
+          'addedByName',
+          'boughtByName',
+          'createdAt'
+        ])
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && (!('quantity' in data) || (data.quantity is string && data.quantity.size() <= 40))
+        && data.category in [
+          'Groceries',
+          'Meat & Poultry',
+          'Vegetables',
+          'Dairy & Bread',
+          'Spices & Oil',
+          'Gas & Utilities',
+          'Other'
+        ]
+        && data.bought is bool
+        && data.addedByUid is string
+        && data.addedByUid.size() <= 128
+        && data.addedByName is string
+        && data.addedByName.size() >= 1
+        && data.addedByName.size() <= 100
+        && (!('boughtByName' in data) || data.boughtByName == null || (data.boughtByName is string && data.boughtByName.size() <= 100))
+        && data.createdAt is timestamp;
+    }
+
     function isValidChatMessage(data) {
-      return data.keys().hasAll(['ownerUid', 'role', 'text', 'createdAt'])
-        && data.keys().hasOnly(['ownerUid', 'role', 'assistantRole', 'text', 'createdAt'])
-        && data.ownerUid is string
-        && data.ownerUid == request.auth.uid
-        && data.ownerUid.size() <= 128
-        && data.role is string
+      return data.keys().hasAll(['createdByUid', 'role', 'text', 'createdAt'])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'createdByUid',
+          'createdByName',
+          'role',
+          'assistantRole',
+          'text',
+          'createdAt'
+        ])
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128))
+        && data.createdByUid is string
+        && data.createdByUid.size() <= 128
+        && (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 100))
         && data.role in ['user', 'model']
         && (!('assistantRole' in data) || (data.assistantRole is string && data.assistantRole.size() <= 40))
         && data.text is string
@@ -159,89 +356,180 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    function isFlatOwner(flatId) {
-      return exists(/databases/$(database)/documents/flats/$(flatId))
-        && get(/databases/$(database)/documents/flats/$(flatId)).data.ownerUid == request.auth.uid;
-    }
-
     // Isolated private user profile (PII protected)
     match /users/{userId} {
-      allow get: if isSignedInVerified() && isValidId(userId) && request.auth.uid == userId;
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
       allow list: if false;
-      allow create: if isSignedInVerified()
+      allow create: if isSignedIn()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidUserProfile(incoming())
         && incoming().createdAt == request.time;
-      allow update: if isSignedInVerified()
+      allow update: if isSignedIn()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidUserProfile(incoming())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName']);
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email',
+          'username',
+          'displayName',
+          'activeFlatId',
+          'updatedAt'
+        ]);
       allow delete: if false;
     }
 
-    // Flat workspace root documents
+    // Shared flat workspace root documents
     match /flats/{flatId} {
-      allow get: if isSignedInVerified()
+      allow get: if isSignedIn()
         && isValidId(flatId)
         && (
-          (resource == null && flatId == 'flat_' + request.auth.uid)
+          isFlatMember(flatId)
           || (resource != null && existing().ownerUid == request.auth.uid)
         );
-      allow list: if isSignedInVerified()
-        && resource.data.ownerUid == request.auth.uid;
-      allow create: if isSignedInVerified()
+      allow list: if false;
+      allow create: if isSignedIn()
         && isValidId(flatId)
         && isValidFlatWorkspace(incoming())
+        && incoming().ownerUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isSignedInVerified()
+      allow update: if isSignedIn()
         && isValidId(flatId)
-        && existing().ownerUid == request.auth.uid
         && isValidFlatWorkspace(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'flatName',
-          'currency',
-          'monthlyBudgetLimit',
-          'rotaStartDate',
-          'flatmates',
-          'weeklyMenu',
-          'cookOverrides',
-          'reminderConfig',
-          'updatedAt'
-        ]);
-      allow delete: if isSignedInVerified()
-        && isValidId(flatId)
-        && existing().ownerUid == request.auth.uid;
+        && (
+          (
+            isFlatAdmin(flatId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'flatName',
+              'currency',
+              'monthlyBudgetLimit',
+              'rotaStartDate',
+              'flatmates',
+              'weeklyMenu',
+              'cookOverrides',
+              'mealAttendance',
+              'reminderConfig',
+              'updatedAt'
+            ])
+          )
+          || (
+            isFlatMember(flatId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'cookOverrides',
+              'mealAttendance',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isFlatOwner(flatId) && isValidId(flatId);
 
-      // Expenses subcollection guarded by Master Gate
+      // Admin-only group invite secret (never directly readable by non-admins)
+      match /meta/{docId} {
+        allow get: if isFlatAdmin(flatId) && docId == 'invite';
+        allow list: if false;
+        allow create, update: if isFlatAdmin(flatId)
+          && docId == 'invite'
+          && isValidInviteConfig(incoming())
+          && incoming().rotatedAt == request.time;
+        allow delete: if isFlatOwner(flatId) && docId == 'invite';
+      }
+
+      // Group membership & roles
+      match /members/{memberUid} {
+        allow get: if isSignedIn()
+          && isValidId(flatId)
+          && isValidId(memberUid)
+          && (request.auth.uid == memberUid || isFlatMember(flatId));
+        allow list: if isFlatMember(flatId);
+        allow create: if isSignedIn()
+          && isValidId(flatId)
+          && isValidId(memberUid)
+          && incoming().uid == memberUid
+          && isValidMemberRecord(incoming())
+          && incoming().joinedAt == request.time
+          && incoming().status == 'active'
+          && (
+            (memberUid == request.auth.uid && isFlatOwner(flatId) && incoming().role == 'admin')
+            || (
+              isFlatAdmin(flatId)
+              && memberUid != get(flatDoc(flatId)).data.ownerUid
+            )
+            || (
+              memberUid == request.auth.uid
+              && incoming().role == 'member'
+              && exists(inviteDoc(flatId))
+              && get(inviteDoc(flatId)).data.allowJoin == true
+              && ('inviteCode' in incoming())
+              && incoming().inviteCode == get(inviteDoc(flatId)).data.inviteCode
+            )
+          );
+        allow update: if isSignedIn()
+          && isValidId(flatId)
+          && isValidId(memberUid)
+          && isValidMemberRecord(incoming())
+          && incoming().uid == existing().uid
+          && incoming().joinedAt == existing().joinedAt
+          && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
+          && (
+            (
+              isFlatAdmin(flatId)
+              && (
+                memberUid != get(flatDoc(flatId)).data.ownerUid
+                || (incoming().role == 'admin' && incoming().status == 'active')
+              )
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'role',
+                'status',
+                'flatmateId',
+                'displayName',
+                'username',
+                'inviteCode',
+                'updatedAt'
+              ])
+              && (!('inviteCode' in incoming().diff(existing()).affectedKeys()) || !('inviteCode' in incoming()))
+            )
+            || (
+              isFlatMember(flatId)
+              && request.auth.uid == memberUid
+              && incoming().role == existing().role
+              && incoming().status == existing().status
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'flatmateId',
+                'displayName',
+                'inviteCode',
+                'updatedAt'
+              ])
+              && (!('inviteCode' in incoming().diff(existing()).affectedKeys()) || !('inviteCode' in incoming()))
+            )
+          );
+        allow delete: if isFlatAdmin(flatId)
+          && isValidId(flatId)
+          && isValidId(memberUid)
+          && memberUid != get(flatDoc(flatId)).data.ownerUid;
+      }
+
+      // Shared expenses subcollection (member create; creator or admin edit/delete)
       match /expenses/{expenseId} {
-        allow get: if isSignedInVerified()
-          && isValidId(flatId)
-          && isValidId(expenseId)
-          && existing().ownerUid == request.auth.uid
-          && isFlatOwner(flatId);
-        allow list: if isSignedInVerified()
-          && resource.data.ownerUid == request.auth.uid;
-        allow create: if isSignedInVerified()
+        allow get, list: if isFlatMember(flatId) && isValidId(flatId);
+        allow create: if isFlatMember(flatId)
           && isValidId(flatId)
           && isValidId(expenseId)
           && isValidExpenseRecord(incoming())
-          && incoming().createdAt == request.time
-          && isFlatOwner(flatId);
-        allow update: if isSignedInVerified()
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if isFlatMember(flatId)
           && isValidId(flatId)
           && isValidId(expenseId)
-          && existing().ownerUid == request.auth.uid
-          && isFlatOwner(flatId)
+          && (isFlatAdmin(flatId) || existing().createdByUid == request.auth.uid)
           && isValidExpenseRecord(incoming())
-          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdByUid == existing().createdByUid
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'date',
@@ -251,34 +539,74 @@ service cloud.firestore {
             'category',
             'splitBetweenIds'
           ]);
-        allow delete: if isSignedInVerified()
+        allow delete: if isFlatMember(flatId)
           && isValidId(flatId)
           && isValidId(expenseId)
-          && existing().ownerUid == request.auth.uid
-          && isFlatOwner(flatId);
+          && (isFlatAdmin(flatId) || existing().createdByUid == request.auth.uid);
       }
 
-      // Gemini chat history subcollection guarded by Master Gate
-      match /chatMessages/{messageId} {
-        allow get: if isSignedInVerified()
+      // Monthly settlement payment records
+      match /settlements/{settlementId} {
+        allow get, list: if isFlatMember(flatId) && isValidId(flatId);
+        allow create: if isFlatMember(flatId)
           && isValidId(flatId)
-          && isValidId(messageId)
-          && existing().ownerUid == request.auth.uid
-          && isFlatOwner(flatId);
-        allow list: if isSignedInVerified()
-          && resource.data.ownerUid == request.auth.uid;
-        allow create: if isSignedInVerified()
+          && isValidId(settlementId)
+          && isValidSettlementPayment(incoming())
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isFlatMember(flatId)
+          && isValidId(flatId)
+          && isValidId(settlementId)
+          && (isFlatAdmin(flatId) || existing().createdByUid == request.auth.uid);
+      }
+
+      // Shared flat grocery & supplies checklist
+      match /groceries/{itemId} {
+        allow get, list: if isFlatMember(flatId) && isValidId(flatId);
+        allow create: if isFlatMember(flatId)
+          && isValidId(flatId)
+          && isValidId(itemId)
+          && isValidGroceryItem(incoming())
+          && incoming().addedByUid == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if isFlatMember(flatId)
+          && isValidId(flatId)
+          && isValidId(itemId)
+          && isValidGroceryItem(incoming())
+          && incoming().addedByUid == existing().addedByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'quantity',
+            'category',
+            'bought',
+            'boughtByName'
+          ]);
+        allow delete: if isFlatMember(flatId)
+          && isValidId(flatId)
+          && isValidId(itemId)
+          && (
+            isFlatAdmin(flatId)
+            || existing().addedByUid == request.auth.uid
+            || existing().bought == true
+          );
+      }
+
+      // Shared Mess Assistant chat history
+      match /chatMessages/{messageId} {
+        allow get, list: if isFlatMember(flatId) && isValidId(flatId);
+        allow create: if isFlatMember(flatId)
           && isValidId(flatId)
           && isValidId(messageId)
           && isValidChatMessage(incoming())
-          && incoming().createdAt == request.time
-          && isFlatOwner(flatId);
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time;
         allow update: if false;
-        allow delete: if isSignedInVerified()
+        allow delete: if isFlatMember(flatId)
           && isValidId(flatId)
           && isValidId(messageId)
-          && existing().ownerUid == request.auth.uid
-          && isFlatOwner(flatId);
+          && (isFlatAdmin(flatId) || existing().createdByUid == request.auth.uid);
       }
     }
   }

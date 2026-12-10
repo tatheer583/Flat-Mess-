@@ -3,44 +3,79 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Copy,
   Download,
   ExternalLink,
+  Trash2,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { copyTextToClipboard } from '../lib/clipboard';
-import { formatMonthLabel, getMonthKeyFromIso, shiftMonthKey } from '../lib/dates';
+import {
+  formatCompactDate,
+  formatMonthLabel,
+  getMonthKeyFromIso,
+  shiftMonthKey,
+} from '../lib/dates';
 import { buildMonthlyLedgerCsv, triggerTextFileDownload } from '../lib/export';
 import {
   calculateMonthlySummary,
   evaluateMonthlyBudget,
   formatCurrency,
+  type SettlementTransfer,
 } from '../lib/expenses';
 import { buildWhatsAppShareUrl, formatMonthlyWhatsAppMessage } from '../lib/messages';
-import type { MessState } from '../lib/types';
+import {
+  PAYMENT_METHODS,
+  type GroupRole,
+  type MessState,
+  type PaymentMethod,
+  type SettlementPayment,
+} from '../lib/types';
 import { ExpenseTrendGraph } from './ExpenseTrendGraph';
 
 interface MonthSummaryViewProps {
   state: MessState;
   todayIso: string;
+  currentUid?: string | null;
+  currentRole?: GroupRole | null;
   onLogFirstExpense: () => void;
   onUpdateBudgetLimit: (limit: number) => Promise<boolean> | void;
+  onRecordSettlement?: (
+    payload: Omit<
+      SettlementPayment,
+      'id' | 'createdAt' | 'createdByUid' | 'createdByName'
+    >,
+  ) => Promise<boolean>;
+  onDeleteSettlement?: (settlementId: string) => Promise<void>;
 }
 
 export function MonthSummaryView({
   state,
   todayIso,
+  currentUid = null,
+  currentRole = 'admin',
   onLogFirstExpense,
   onUpdateBudgetLimit,
+  onRecordSettlement,
+  onDeleteSettlement,
 }: MonthSummaryViewProps) {
+  const isAdmin = currentRole === 'admin';
   const defaultMonth = getMonthKeyFromIso(todayIso);
   const [selectedMonth, setSelectedMonth] = useState(defaultMonth);
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [budgetInput, setBudgetInput] = useState(String(state.monthlyBudgetLimit));
   const [budgetError, setBudgetError] = useState('');
   const [budgetSaved, setBudgetSaved] = useState(false);
+
+  // Inline "Mark Paid" settlement drawer state
+  const [settlingTransfer, setSettlingTransfer] = useState<SettlementTransfer | null>(null);
+  const [settleAmount, setSettleAmount] = useState('');
+  const [settleMethod, setSettleMethod] = useState<PaymentMethod>('JazzCash');
+  const [settleNote, setSettleNote] = useState('');
+  const [settleBusy, setSettleBusy] = useState(false);
 
   useEffect(() => {
     setBudgetInput(String(state.monthlyBudgetLimit));
@@ -58,9 +93,48 @@ export function MonthSummaryView({
   }, [state.expenses, defaultMonth]);
 
   const summary = useMemo(
-    () => calculateMonthlySummary(state.expenses, state.flatmates, selectedMonth),
-    [state.expenses, state.flatmates, selectedMonth],
+    () =>
+      calculateMonthlySummary(
+        state.expenses,
+        state.flatmates,
+        selectedMonth,
+        state.settlementPayments ?? [],
+      ),
+    [state.expenses, state.flatmates, selectedMonth, state.settlementPayments],
   );
+
+  const flatmateNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const f of state.flatmates) map.set(f.id, f.name);
+    return map;
+  }, [state.flatmates]);
+
+  const handleConfirmSettlement = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!settlingTransfer || !onRecordSettlement || settleBusy) return;
+    const parsedAmount = Number(settleAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 1_000_000) {
+      return;
+    }
+    setSettleBusy(true);
+    try {
+      const ok = await onRecordSettlement({
+        monthKey: selectedMonth,
+        date: todayIso,
+        fromId: settlingTransfer.fromId,
+        toId: settlingTransfer.toId,
+        amount: Math.round(parsedAmount * 100) / 100,
+        method: settleMethod,
+        note: settleNote.trim() || undefined,
+      });
+      if (ok) {
+        setSettlingTransfer(null);
+        setSettleNote('');
+      }
+    } finally {
+      setSettleBusy(false);
+    }
+  };
 
   const budget = useMemo(
     () => evaluateMonthlyBudget(summary.totalSpent, state.monthlyBudgetLimit),
@@ -316,42 +390,48 @@ export function MonthSummaryView({
             </p>
           </div>
 
-          <form
-            onSubmit={handleSaveBudget}
-            className="flex flex-wrap items-center gap-2"
-          >
-            <label
-              htmlFor="monthly-budget-limit-input"
-              className="text-xs font-medium text-stone-600"
+          {isAdmin ? (
+            <form
+              onSubmit={handleSaveBudget}
+              className="flex flex-wrap items-center gap-2"
             >
-              Monthly limit ({state.currency})
-            </label>
-            <input
-              id="monthly-budget-limit-input"
-              type="number"
-              min="0"
-              step="100"
-              value={budgetInput}
-              onChange={(e) => {
-                setBudgetInput(e.target.value);
-                setBudgetError('');
-              }}
-              className="w-32 px-3 py-2 rounded-lg border border-[#E7DEC9] bg-[#F5EFE1] text-sm font-mono tabular-nums text-stone-900 focus:outline-none focus:border-[#1B4D3E]"
-            />
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-800 text-xs font-medium hover:bg-[#F5EFE1] cursor-pointer min-h-[38px]"
-            >
-              {budgetSaved ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
-                  <span>Saved</span>
-                </>
-              ) : (
-                <span>Update Limit</span>
-              )}
-            </button>
-          </form>
+              <label
+                htmlFor="monthly-budget-limit-input"
+                className="text-xs font-medium text-stone-600"
+              >
+                Monthly limit ({state.currency})
+              </label>
+              <input
+                id="monthly-budget-limit-input"
+                type="number"
+                min="0"
+                step="100"
+                value={budgetInput}
+                onChange={(e) => {
+                  setBudgetInput(e.target.value);
+                  setBudgetError('');
+                }}
+                className="w-32 px-3 py-2 rounded-lg border border-[#E7DEC9] bg-[#F5EFE1] text-sm font-mono tabular-nums text-stone-900 focus:outline-none focus:border-[#1B4D3E]"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-800 text-xs font-medium hover:bg-[#F5EFE1] cursor-pointer min-h-[38px]"
+              >
+                {budgetSaved ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
+                    <span>Saved</span>
+                  </>
+                ) : (
+                  <span>Update Limit</span>
+                )}
+              </button>
+            </form>
+          ) : (
+            <span className="text-xs text-stone-500">
+              Budget limit managed by Flat Admin
+            </span>
+          )}
         </div>
 
         {budgetError ? (
@@ -569,35 +649,157 @@ export function MonthSummaryView({
               </div>
 
               {summary.settlements.length === 0 ? (
-                <div className="p-6 text-sm text-stone-600">
-                  Everyone&apos;s contributions match their fair share. No transfers needed.
+                <div className="p-6 text-sm text-[#1B4D3E] flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Everyone&apos;s contributions are squared up for {formatMonthLabel(selectedMonth)}. No transfers left.
+                  </span>
                 </div>
               ) : (
                 <ul className="divide-y divide-[#E7DEC9]">
-                  {summary.settlements.map((t, idx) => (
-                    <li
-                      key={`${t.fromId}-${t.toId}-${idx}`}
-                      className="px-6 py-4 flex items-center justify-between gap-4"
-                    >
-                      <div className="flex items-center gap-2.5 text-sm min-w-0">
-                        <span className="font-semibold text-stone-900 truncate">
-                          {t.fromName}
-                        </span>
-                        <ArrowRight
-                          className="w-4 h-4 text-stone-400 shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span className="font-semibold text-[#1B4D3E] truncate">
-                          {t.toName}
-                        </span>
-                      </div>
-                      <span className="font-mono tabular-nums font-bold text-stone-900 whitespace-nowrap shrink-0">
-                        {formatCurrency(t.amount, state.currency)}
-                      </span>
-                    </li>
-                  ))}
+                  {summary.settlements.map((t, idx) => {
+                    const isSettlingThis =
+                      settlingTransfer?.fromId === t.fromId &&
+                      settlingTransfer?.toId === t.toId;
+                    return (
+                      <li key={`${t.fromId}-${t.toId}-${idx}`} className="px-6 py-4 space-y-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2 text-sm min-w-0">
+                            <span className="font-semibold text-stone-900 truncate">
+                              {t.fromName}
+                            </span>
+                            <ArrowRight
+                              className="w-4 h-4 text-stone-400 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span className="font-semibold text-[#1B4D3E] truncate">
+                              {t.toName}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-mono tabular-nums font-bold text-stone-900 whitespace-nowrap">
+                              {formatCurrency(t.amount, state.currency)}
+                            </span>
+                            {onRecordSettlement ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isSettlingThis) {
+                                    setSettlingTransfer(null);
+                                  } else {
+                                    setSettlingTransfer(t);
+                                    setSettleAmount(String(t.amount));
+                                    setSettleNote('');
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg border border-[#1B4D3E]/30 bg-emerald-50 text-[#1B4D3E] text-xs font-semibold hover:bg-[#1B4D3E] hover:text-white transition-colors cursor-pointer"
+                              >
+                                {isSettlingThis ? 'Cancel' : 'Mark Paid'}
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        {isSettlingThis ? (
+                          <form
+                            onSubmit={(e) => void handleConfirmSettlement(e)}
+                            className="p-3 rounded-xl bg-[#F5EFE1] border border-[#E7DEC9] space-y-2.5"
+                          >
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                type="number"
+                                step="any"
+                                min="1"
+                                required
+                                aria-label="Paid amount"
+                                value={settleAmount}
+                                onChange={(e) => setSettleAmount(e.target.value)}
+                                className="rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] px-2.5 py-1.5 text-xs font-mono text-stone-900"
+                              />
+                              <select
+                                aria-label="Payment method"
+                                value={settleMethod}
+                                onChange={(e) =>
+                                  setSettleMethod(e.target.value as PaymentMethod)
+                                }
+                                className="rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] px-2.5 py-1.5 text-xs text-stone-900"
+                              >
+                                {PAYMENT_METHODS.map((m) => (
+                                  <option key={m} value={m}>
+                                    {m}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <input
+                              type="text"
+                              placeholder="Optional note / TXN ref (e.g. JazzCash #4821)"
+                              value={settleNote}
+                              onChange={(e) => setSettleNote(e.target.value)}
+                              className="w-full rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] px-2.5 py-1.5 text-xs text-stone-900"
+                            />
+                            <button
+                              type="submit"
+                              disabled={settleBusy}
+                              className="w-full py-1.5 rounded-lg bg-[#1B4D3E] text-white text-xs font-semibold hover:bg-[#143B2F] disabled:opacity-50 cursor-pointer"
+                            >
+                              {settleBusy ? 'Recording payment...' : 'Confirm Payment'}
+                            </button>
+                          </form>
+                        ) : null}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
+
+              {summary.recordedPayments.length > 0 ? (
+                <div className="border-t border-[#E7DEC9] bg-[#F5EFE1]/60 px-6 py-4 space-y-2.5">
+                  <h3 className="text-xs font-semibold text-stone-700">
+                    Recorded Payments ({summary.recordedPayments.length})
+                  </h3>
+                  <ul className="space-y-2">
+                    {summary.recordedPayments.map((payment) => {
+                      const fromName = flatmateNameById.get(payment.fromId) ?? 'Member';
+                      const toName = flatmateNameById.get(payment.toId) ?? 'Member';
+                      const canDelete =
+                        isAdmin || (currentUid && payment.createdByUid === currentUid);
+                      return (
+                        <li
+                          key={payment.id}
+                          className="flex items-center justify-between gap-2 text-xs bg-[#FFFDF9] border border-[#E7DEC9] rounded-xl px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-medium text-stone-900">
+                              {fromName} → {toName}{' '}
+                              <span className="font-mono font-semibold text-[#1B4D3E]">
+                                {formatCurrency(payment.amount, state.currency)}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-stone-500">
+                              {formatCompactDate(payment.date)} · {payment.method}
+                              {payment.note ? ` · ${payment.note}` : ''}
+                              {payment.createdByName
+                                ? ` · by ${payment.createdByName}`
+                                : ''}
+                            </div>
+                          </div>
+                          {canDelete && onDeleteSettlement ? (
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteSettlement(payment.id)}
+                              aria-label="Remove recorded payment"
+                              className="p-1.5 rounded-lg text-stone-400 hover:text-red-700 hover:bg-red-50 cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ) : null}
             </section>
 
             <section className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs">

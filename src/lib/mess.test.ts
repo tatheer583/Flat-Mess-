@@ -700,3 +700,246 @@ test('toPublicAssetUrl preserves external/data URLs and handles local asset path
   assert.equal(toPublicAssetUrl('/api/uploads/dish.jpg'), '/api/uploads/dish.jpg');
   assert.match(toPublicAssetUrl('/src/assets/images/dish_daal_1795465856042.jpg'), /src\/assets\/images\/dish_daal_1795465856042\.jpg$/);
 });
+
+test('groupAuth normalizes login names, validates passwords, and enforces RBAC', async () => {
+  const {
+    canModifyExpense,
+    formatGroupInviteWhatsAppMessage,
+    formatLoginNameFromEmail,
+    generateInviteCode,
+    getEatingFlatmateIds,
+    isValidFlatGroupId,
+    loginIdentifierToAuthEmail,
+    normalizeFlatId,
+    validatePasswordStrength,
+  } = await import('./groupAuth');
+
+  // Short member login name -> deterministic domain email
+  const shortLogin = loginIdentifierToAuthEmail('  Tatheer  ', 'members.flatmess.app');
+  assert.equal(shortLogin.ok, true);
+  if (shortLogin.ok) {
+    assert.equal(shortLogin.email, 'tatheer@members.flatmess.app');
+    assert.equal(shortLogin.username, 'tatheer');
+    assert.equal(shortLogin.isDirectEmail, false);
+  }
+  assert.equal(formatLoginNameFromEmail('tatheer@members.flatmess.app', 'members.flatmess.app'), 'tatheer');
+
+  // Full email preserved
+  const emailLogin = loginIdentifierToAuthEmail('Tatheer583@Gmail.com');
+  assert.equal(emailLogin.ok, true);
+  if (emailLogin.ok) {
+    assert.equal(emailLogin.email, 'tatheer583@gmail.com');
+    assert.equal(emailLogin.isDirectEmail, true);
+  }
+
+  // Invalid short username rejected
+  assert.equal(loginIdentifierToAuthEmail('ab').ok, false);
+  assert.equal(loginIdentifierToAuthEmail('bad@email').ok, false);
+
+  // Password policy
+  assert.equal(validatePasswordStrength('short1').valid, false);
+  assert.equal(validatePasswordStrength('onlyletters').valid, false);
+  assert.equal(validatePasswordStrength('FlatMess2026!').valid, true);
+  assert.equal(validatePasswordStrength('FlatMess2026!').label, 'Strong');
+
+  // Flat Group ID & Invite Passcode
+  assert.equal(normalizeFlatId('  Flat 4B Mess! '), 'flat-4b-mess');
+  assert.equal(isValidFlatGroupId('flat-4b-mess'), true);
+  assert.equal(isValidFlatGroupId('a'), false);
+  const code = generateInviteCode();
+  assert.match(code, /^FM-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+
+  // RBAC checks
+  assert.equal(canModifyExpense({ createdByUid: 'uid-waqar' }, 'uid-admin', 'admin'), true);
+  assert.equal(canModifyExpense({ createdByUid: 'uid-waqar' }, 'uid-waqar', 'member'), true);
+  assert.equal(canModifyExpense({ createdByUid: 'uid-waqar' }, 'uid-imran', 'member'), false);
+  assert.equal(canModifyExpense({ createdByUid: undefined }, 'uid-imran', 'member'), false);
+
+  // Meal attendance headcount defaults to all eating unless marked false
+  const eating = getEatingFlatmateIds(
+    DEFAULT_FLATMATES,
+    { '2026-12-10': { 'fm-imran': false, 'fm-akram': true } },
+    '2026-12-10',
+  );
+  assert.equal(eating.length, 4);
+  assert.equal(eating.includes('fm-imran'), false);
+  assert.equal(eating.includes('fm-tatheer'), true);
+
+  // Invite WhatsApp text
+  const inviteText = formatGroupInviteWhatsAppMessage({
+    flatName: 'Flat 4B Mess',
+    flatId: 'flat-4b-mess',
+    inviteCode: code,
+    appUrl: 'https://tatheer583.github.io/Flat-Mess-/?join=flat-4b-mess',
+    adminName: 'Tatheer',
+  });
+  assert.match(inviteText, /flat-4b-mess/);
+  assert.match(inviteText, new RegExp(code));
+});
+
+test('recorded settlement payments reduce balances and clear remaining transfers', () => {
+  const flatmates = DEFAULT_FLATMATES.slice(0, 3); // Saqlain, Waqar, Imran
+  const expenses: Expense[] = [
+    {
+      id: 'settle-exp-1',
+      date: '2026-12-05',
+      amount: 3000,
+      paidById: 'fm-saqlain',
+      description: 'Monthly groceries',
+      category: 'Groceries',
+      splitBetweenIds: flatmates.map((f) => f.id),
+      createdAt: '2026-12-05T10:00:00Z',
+    },
+  ];
+
+  const before = calculateMonthlySummary(expenses, flatmates, '2026-12');
+  assert.equal(before.settlements.length, 2); // Waqar -> Saqlain 1000, Imran -> Saqlain 1000
+
+  const afterPartial = calculateMonthlySummary(expenses, flatmates, '2026-12', [
+    {
+      id: 'pay-1',
+      monthKey: '2026-12',
+      date: '2026-12-09',
+      fromId: 'fm-waqar',
+      toId: 'fm-saqlain',
+      amount: 1000,
+      method: 'JazzCash',
+      createdAt: '2026-12-09T12:00:00Z',
+    },
+  ]);
+  assert.equal(afterPartial.totalRecordedSettlements, 1000);
+  assert.equal(afterPartial.settlements.length, 1);
+  assert.equal(afterPartial.settlements[0].fromId, 'fm-imran');
+  assert.equal(afterPartial.settlements[0].toId, 'fm-saqlain');
+  assert.equal(afterPartial.settlements[0].amount, 1000);
+
+  const afterFull = calculateMonthlySummary(expenses, flatmates, '2026-12', [
+    {
+      id: 'pay-1',
+      monthKey: '2026-12',
+      date: '2026-12-09',
+      fromId: 'fm-waqar',
+      toId: 'fm-saqlain',
+      amount: 1000,
+      method: 'JazzCash',
+      createdAt: '2026-12-09T12:00:00Z',
+    },
+    {
+      id: 'pay-2',
+      monthKey: '2026-12',
+      date: '2026-12-10',
+      fromId: 'fm-imran',
+      toId: 'fm-saqlain',
+      amount: 1000,
+      method: 'EasyPaisa',
+      createdAt: '2026-12-10T12:00:00Z',
+    },
+  ]);
+  assert.equal(afterFull.settlements.length, 0);
+  assert.ok(afterFull.perPerson.every((p) => Math.abs(p.netBalance) < 0.001));
+});
+
+test('firebaseConfig resolves custom projects, detects partial env config, and blocks demo in prod', async () => {
+  const {
+    BUNDLED_DEMO_PROJECT_ID,
+    resolveFirebaseConfigFromEnv,
+  } = await import('./firebaseConfig');
+
+  const bundledDemo = {
+    projectId: BUNDLED_DEMO_PROJECT_ID,
+    appId: '1:122379881728:web:demo',
+    apiKey: 'AIzaDemoKey',
+    authDomain: `${BUNDLED_DEMO_PROJECT_ID}.firebaseapp.com`,
+    storageBucket: `${BUNDLED_DEMO_PROJECT_ID}.firebasestorage.app`,
+    messagingSenderId: '122379881728',
+    firestoreDatabaseId: 'ai-studio-flatmess-demo',
+  };
+
+  // 1. Default demo config in dev mode: flagged as demo, NOT blocked in dev
+  const devDemo = resolveFirebaseConfigFromEnv({
+    env: {},
+    bundledConfig: bundledDemo,
+    isProductionBuild: false,
+  });
+  assert.equal(devDemo.source, 'bundled-json');
+  assert.equal(devDemo.isDemoProject, true);
+  assert.equal(devDemo.hasPartialEnvConfig, false);
+  assert.equal(devDemo.productionDemoBlocked, false);
+  assert.equal(devDemo.databaseId, 'ai-studio-flatmess-demo');
+
+  // 2. Demo config in production build: strictly blocked so it cannot masquerade as prod
+  const prodDemo = resolveFirebaseConfigFromEnv({
+    env: {},
+    bundledConfig: bundledDemo,
+    isProductionBuild: true,
+  });
+  assert.equal(prodDemo.isDemoProject, true);
+  assert.equal(prodDemo.productionDemoBlocked, true);
+
+  // 3. Explicit override allowed only if VITE_ALLOW_DEMO_FIREBASE=true
+  const prodDemoExplicit = resolveFirebaseConfigFromEnv({
+    env: { VITE_ALLOW_DEMO_FIREBASE: 'true' },
+    bundledConfig: bundledDemo,
+    isProductionBuild: true,
+  });
+  assert.equal(prodDemoExplicit.isDemoProject, true);
+  assert.equal(prodDemoExplicit.productionDemoBlocked, false);
+
+  // 4. Partial VITE_FIREBASE_* env config detected loudly (never silently ignored)
+  const partialEnv = resolveFirebaseConfigFromEnv({
+    env: {
+      VITE_FIREBASE_PROJECT_ID: 'my-flat-prod',
+      VITE_FIREBASE_API_KEY: 'AIzaProdKey123',
+    },
+    bundledConfig: bundledDemo,
+    isProductionBuild: true,
+  });
+  assert.equal(partialEnv.hasPartialEnvConfig, true);
+  assert.deepEqual(partialEnv.missingEnvKeys, [
+    'VITE_FIREBASE_AUTH_DOMAIN',
+    'VITE_FIREBASE_APP_ID',
+  ]);
+  assert.equal(partialEnv.productionDemoBlocked, true);
+
+  // 5. Full custom Firebase project via VITE_FIREBASE_* env vars (default Firestore DB)
+  const customProdEnv = resolveFirebaseConfigFromEnv({
+    env: {
+      VITE_FIREBASE_PROJECT_ID: 'my-flat-mess-prod',
+      VITE_FIREBASE_API_KEY: 'AIzaProdRealKey999',
+      VITE_FIREBASE_AUTH_DOMAIN: 'my-flat-mess-prod.firebaseapp.com',
+      VITE_FIREBASE_APP_ID: '1:999999999:web:abcdef123456',
+      VITE_FIREBASE_MESSAGING_SENDER_ID: '999999999',
+    },
+    bundledConfig: bundledDemo,
+    isProductionBuild: true,
+  });
+  assert.equal(customProdEnv.source, 'env');
+  assert.equal(customProdEnv.isDemoProject, false);
+  assert.equal(customProdEnv.hasPartialEnvConfig, false);
+  assert.equal(customProdEnv.productionDemoBlocked, false);
+  assert.equal(customProdEnv.databaseId, undefined);
+  assert.equal(customProdEnv.displayDatabaseId, '(default)');
+  assert.equal(
+    customProdEnv.config.storageBucket,
+    'my-flat-mess-prod.firebasestorage.app',
+  );
+
+  // 6. Custom Firebase project via replaced firebase-applet-config.json
+  const customJson = resolveFirebaseConfigFromEnv({
+    env: {},
+    bundledConfig: {
+      projectId: 'flat-4b-production',
+      appId: '1:555555:web:123456',
+      apiKey: 'AIzaCustomJsonKey',
+      authDomain: 'flat-4b-production.firebaseapp.com',
+      storageBucket: 'flat-4b-production.firebasestorage.app',
+      messagingSenderId: '555555',
+      firestoreDatabaseId: '',
+    },
+    isProductionBuild: true,
+  });
+  assert.equal(customJson.source, 'bundled-json');
+  assert.equal(customJson.isDemoProject, false);
+  assert.equal(customJson.productionDemoBlocked, false);
+  assert.equal(customJson.databaseId, undefined);
+});

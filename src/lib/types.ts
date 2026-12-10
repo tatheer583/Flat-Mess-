@@ -19,6 +19,41 @@ export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
   'Other',
 ];
 
+export type GroupRole = 'admin' | 'member';
+export type MemberStatus = 'active' | 'revoked';
+
+export type PaymentMethod =
+  | 'Cash'
+  | 'JazzCash'
+  | 'EasyPaisa'
+  | 'Bank Transfer'
+  | 'Other';
+
+export const PAYMENT_METHODS: PaymentMethod[] = [
+  'Cash',
+  'JazzCash',
+  'EasyPaisa',
+  'Bank Transfer',
+  'Other',
+];
+
+export interface GroupMember {
+  uid: string;
+  username: string;
+  displayName: string;
+  flatmateId?: string;
+  role: GroupRole;
+  status: MemberStatus;
+  joinedAt: string;
+}
+
+export interface GroupInviteConfig {
+  flatId: string;
+  inviteCode: string;
+  allowJoin: boolean;
+  rotatedAt?: string;
+}
+
 export interface Flatmate {
   id: string;
   name: string;
@@ -60,7 +95,41 @@ export interface Expense {
   category: ExpenseCategory;
   splitBetweenIds: string[];
   createdAt: string;
+  createdByUid?: string;
+  createdByName?: string;
 }
+
+export interface SettlementPayment {
+  id: string;
+  monthKey: string; // YYYY-MM
+  date: string; // YYYY-MM-DD
+  fromId: string;
+  toId: string;
+  amount: number;
+  method: PaymentMethod;
+  note?: string;
+  createdAt: string;
+  createdByUid?: string;
+  createdByName?: string;
+}
+
+export interface GroceryItem {
+  id: string;
+  name: string;
+  quantity?: string;
+  category: ExpenseCategory;
+  bought: boolean;
+  addedByUid?: string;
+  addedByName?: string;
+  boughtByName?: string;
+  createdAt: string;
+}
+
+/**
+ * Date (YYYY-MM-DD) -> { [flatmateId]: boolean }
+ * Missing entries default to true (eating). Explicit false means skipping meals.
+ */
+export type MealAttendanceMap = Record<string, Record<string, boolean>>;
 
 export type ReminderSlot = 'morning' | 'afternoon' | 'manual';
 
@@ -97,6 +166,8 @@ export interface ChatMessageItem {
   assistantRole?: AssistantRole;
   text: string;
   createdAt: string;
+  createdByUid?: string;
+  createdByName?: string;
 }
 
 export interface MessState {
@@ -106,8 +177,11 @@ export interface MessState {
   flatmates: Flatmate[];
   rotaStartDate: string; // YYYY-MM-DD
   cookOverrides: Record<string, string>; // YYYY-MM-DD -> flatmateId
+  mealAttendance?: MealAttendanceMap;
   weeklyMenu: DayMenu[];
   expenses: Expense[];
+  settlementPayments?: SettlementPayment[];
+  groceryItems?: GroceryItem[];
   reminderConfig: ReminderConfig;
   reminderLogs: ReminderLogEntry[];
 }

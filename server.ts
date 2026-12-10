@@ -334,7 +334,7 @@ async function startServer() {
     if (allowedCorsOrigin && req.path.startsWith('/api/')) {
       res.setHeader('Access-Control-Allow-Origin', allowedCorsOrigin);
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
       if (req.method === 'OPTIONS') {
         res.status(204).end();
         return;
@@ -909,7 +909,15 @@ async function startServer() {
     res.status(201).json(next);
   });
 
-  app.post('/api/reset', (_req, res) => {
+  app.post('/api/reset', (req, res) => {
+    const adminToken = (process.env.API_ADMIN_TOKEN ?? '').trim();
+    if (adminToken) {
+      const provided = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim();
+      if (provided !== adminToken) {
+        res.status(401).json({ error: 'Unauthorized: admin token required to reset state.' });
+        return;
+      }
+    }
     const fresh = createInitialMessState(getTodayIso());
     writeStateToDisk(fresh);
     res.json(fresh);

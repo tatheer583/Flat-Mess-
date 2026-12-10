@@ -1,5 +1,10 @@
 import { getMonthKeyFromIso } from './dates.ts';
-import type { Expense, ExpenseCategory, Flatmate } from './types.ts';
+import type {
+  Expense,
+  ExpenseCategory,
+  Flatmate,
+  SettlementPayment,
+} from './types.ts';
 
 export interface ExpenseValidationInput {
   date: string;
@@ -22,7 +27,8 @@ export interface PersonMonthlySummary {
   name: string;
   totalPaid: number;
   fairShare: number;
-  netBalance: number; // positive => should receive, negative => owes
+  settledAdjustment: number; // + when member paid a settlement, - when member received one
+  netBalance: number; // positive => should receive, negative => owes (after recorded settlements)
   expenseCountPaid: number;
   expenseCountShared: number;
 }
@@ -44,11 +50,13 @@ export interface CategorySummary {
 export interface MonthlySummary {
   monthKey: string;
   totalSpent: number;
+  totalRecordedSettlements: number;
   entryCount: number;
   activeDays: number;
   averagePerDay: number;
   perPerson: PersonMonthlySummary[];
   settlements: SettlementTransfer[];
+  recordedPayments: SettlementPayment[];
   categories: CategorySummary[];
 }
 
@@ -178,13 +186,18 @@ export function calculateMonthlySummary(
   expenses: Expense[],
   flatmates: Flatmate[],
   monthKey: string,
+  settlementPayments: SettlementPayment[] = [],
 ): MonthlySummary {
   const monthExpenses = expenses.filter(
     (expense) => getMonthKeyFromIso(expense.date) === monthKey,
   );
+  const recordedPayments = settlementPayments
+    .filter((payment) => payment.monthKey === monthKey && payment.amount > 0)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
 
   const paidCents = new Map<string, number>();
   const shareCents = new Map<string, number>();
+  const settledCents = new Map<string, number>();
   const paidCount = new Map<string, number>();
   const sharedCount = new Map<string, number>();
   const knownIds = new Set(flatmates.map((f) => f.id));
@@ -192,11 +205,13 @@ export function calculateMonthlySummary(
   for (const f of flatmates) {
     paidCents.set(f.id, 0);
     shareCents.set(f.id, 0);
+    settledCents.set(f.id, 0);
     paidCount.set(f.id, 0);
     sharedCount.set(f.id, 0);
   }
 
   let totalCents = 0;
+  let totalRecordedSettlementCents = 0;
   const distinctDays = new Set<string>();
   const categoryCents = new Map<ExpenseCategory, number>();
 
@@ -233,15 +248,38 @@ export function calculateMonthlySummary(
     });
   }
 
+  for (const payment of recordedPayments) {
+    if (
+      !knownIds.has(payment.fromId) ||
+      !knownIds.has(payment.toId) ||
+      payment.fromId === payment.toId
+    ) {
+      continue;
+    }
+    const pCents = Math.round(payment.amount * 100);
+    if (pCents <= 0) continue;
+    totalRecordedSettlementCents += pCents;
+    settledCents.set(
+      payment.fromId,
+      (settledCents.get(payment.fromId) ?? 0) + pCents,
+    );
+    settledCents.set(
+      payment.toId,
+      (settledCents.get(payment.toId) ?? 0) - pCents,
+    );
+  }
+
   const perPerson: PersonMonthlySummary[] = flatmates.map((f) => {
     const pCents = paidCents.get(f.id) ?? 0;
     const sCents = shareCents.get(f.id) ?? 0;
+    const adjCents = settledCents.get(f.id) ?? 0;
     return {
       id: f.id,
       name: f.name,
       totalPaid: pCents / 100,
       fairShare: sCents / 100,
-      netBalance: (pCents - sCents) / 100,
+      settledAdjustment: adjCents / 100,
+      netBalance: (pCents - sCents + adjCents) / 100,
       expenseCountPaid: paidCount.get(f.id) ?? 0,
       expenseCountShared: sharedCount.get(f.id) ?? 0,
     };
@@ -262,11 +300,13 @@ export function calculateMonthlySummary(
   return {
     monthKey,
     totalSpent,
+    totalRecordedSettlements: totalRecordedSettlementCents / 100,
     entryCount: monthExpenses.length,
     activeDays,
     averagePerDay: activeDays > 0 ? roundMoney(totalSpent / activeDays) : 0,
     perPerson,
     settlements,
+    recordedPayments,
     categories,
   };
 }
