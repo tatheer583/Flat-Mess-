@@ -531,24 +531,14 @@ export function LoginView({
                   >
                     Activate with Invite Code
                   </button>
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      disabled={authActionsDisabled}
-                      onClick={() => void onSignInWithGoogle()}
-                      className="text-stone-600 hover:text-stone-900 hover:underline cursor-pointer disabled:opacity-50"
-                    >
-                      Google Sign-In
-                    </button>
-                    <span aria-hidden="true">·</span>
-                    <button
-                      type="button"
-                      onClick={() => switchMode('create')}
-                      className="text-stone-600 hover:text-stone-900 hover:underline cursor-pointer"
-                    >
-                      First-Time Admin Setup
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    disabled={authActionsDisabled}
+                    onClick={() => void onSignInWithGoogle()}
+                    className="text-stone-600 hover:text-stone-900 hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    Google Sign-In
+                  </button>
                 </div>
               </form>
             ) : null}
@@ -574,15 +564,7 @@ export function LoginView({
                       <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Back to Login</span>
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => switchMode('create')}
-                      className="text-xs font-medium text-[#1B4D3E] hover:underline shrink-0 cursor-pointer"
-                    >
-                      Create Flat instead
-                    </button>
-                  )}
+                  ) : null}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
