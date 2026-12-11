@@ -214,3 +214,65 @@ export function parseWorkspaceBackup(
 
   return { ok: true, state: restored };
 }
+
+export function buildExpenseFingerprint(
+  exp: Pick<Expense, 'date' | 'amount' | 'paidById' | 'description'>,
+): string {
+  return `${exp.date}|${roundMoney(exp.amount)}|${exp.paidById}|${exp.description.trim().toLowerCase()}`;
+}
+
+/**
+ * Computes strictly additive (non-destructive) items from an imported backup so
+ * restoring a backup NEVER deletes or overwrites existing cloud expenses or settlements.
+ */
+export function computeNonDestructiveMergeDiff(params: {
+  existingExpenses: Expense[];
+  existingSettlements: NonNullable<MessState['settlementPayments']>;
+  incoming: MessState;
+}): {
+  newExpenses: Expense[];
+  newSettlements: NonNullable<MessState['settlementPayments']>;
+  skippedExpenses: number;
+  skippedSettlements: number;
+} {
+  const existingExpKeys = new Set(
+    params.existingExpenses.map((e) => buildExpenseFingerprint(e)),
+  );
+  const newExpenses: Expense[] = [];
+  let skippedExpenses = 0;
+
+  for (const exp of params.incoming.expenses) {
+    const key = buildExpenseFingerprint(exp);
+    if (existingExpKeys.has(key)) {
+      skippedExpenses += 1;
+      continue;
+    }
+    existingExpKeys.add(key);
+    newExpenses.push(exp);
+  }
+
+  const existingSettleKeys = new Set(
+    params.existingSettlements.map(
+      (s) => `${s.monthKey}|${s.date}|${s.fromId}|${s.toId}|${roundMoney(s.amount)}`,
+    ),
+  );
+  const newSettlements: NonNullable<MessState['settlementPayments']> = [];
+  let skippedSettlements = 0;
+
+  for (const pay of params.incoming.settlementPayments ?? []) {
+    const key = `${pay.monthKey}|${pay.date}|${pay.fromId}|${pay.toId}|${roundMoney(pay.amount)}`;
+    if (existingSettleKeys.has(key)) {
+      skippedSettlements += 1;
+      continue;
+    }
+    existingSettleKeys.add(key);
+    newSettlements.push(pay);
+  }
+
+  return {
+    newExpenses,
+    newSettlements,
+    skippedExpenses,
+    skippedSettlements,
+  };
+}

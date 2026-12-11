@@ -16,7 +16,7 @@ import {
 } from './messages';
 import { getDueReminderSlots } from './scheduler';
 import { createInitialMessState, DEFAULT_FLATMATES, DEFAULT_WEEKLY_MENU } from './seed';
-import type { Expense } from './types';
+import type { Expense, SettlementPayment } from './types';
 
 test('ISO date arithmetic works cleanly across month and leap boundaries', () => {
   assert.equal(addDaysIso('2026-02-28', 1), '2026-03-01');
@@ -942,4 +942,234 @@ test('firebaseConfig resolves custom projects, detects partial env config, and b
   assert.equal(customJson.isDemoProject, false);
   assert.equal(customJson.productionDemoBlocked, false);
   assert.equal(customJson.databaseId, undefined);
+});
+
+test('unique member password generator produces strong, easy-to-read passwords and WhatsApp invite', async () => {
+  const {
+    formatMemberCredentialsWhatsAppMessage,
+    generateUniqueMemberPassword,
+    validatePasswordStrength,
+  } = await import('./groupAuth');
+
+  const p1 = generateUniqueMemberPassword();
+  const p2 = generateUniqueMemberPassword();
+  assert.match(p1, /^Flat-[A-Z]{2}[2-9]{2}-[A-Z][2-9]{2}$/);
+  assert.equal(validatePasswordStrength(p1).valid, true);
+  assert.equal(validatePasswordStrength(p1).label, 'Strong');
+  assert.notEqual(p1, p2);
+
+  const msg = formatMemberCredentialsWhatsAppMessage({
+    flatName: 'Flat 4B Mess',
+    memberName: 'Waqar',
+    username: 'waqar',
+    password: p1,
+    appUrl: 'https://tatheer583.github.io/Flat-Mess-/',
+  });
+  assert.match(msg, /Salam Waqar/);
+  assert.match(msg, /\*waqar\*/);
+  assert.ok(msg.includes(p1));
+});
+
+test('suggestExpenseCategory and tomorrow/settlement WhatsApp message helpers work accurately', async () => {
+  const { suggestExpenseCategory } = await import('./expenses');
+  const { formatSettlementReminderMessage, formatTomorrowCookAlert } = await import('./messages');
+
+  assert.equal(suggestExpenseCategory('Chicken 2kg'), 'Meat & Poultry');
+  assert.equal(suggestExpenseCategory('Fresh tamatar & pyaz'), 'Vegetables');
+  assert.equal(suggestExpenseCategory('Doodh 3L and bread'), 'Dairy & Bread');
+  assert.equal(suggestExpenseCategory('Cooking oil 1L'), 'Spices & Oil');
+  assert.equal(suggestExpenseCategory('Gas cylinder refill'), 'Gas & Utilities');
+  assert.equal(suggestExpenseCategory('Basmati chawal 5kg'), 'Groceries');
+  assert.equal(suggestExpenseCategory('a'), null);
+
+  const tomorrowMsg = formatTomorrowCookAlert({
+    flatName: 'Flat 4B Mess',
+    date: '2026-12-12',
+    cookName: 'Hassan',
+    lunch: 'Daal Chawal',
+    dinner: 'Chicken Karahi',
+  });
+  assert.match(tomorrowMsg, /Salam Hassan/);
+  assert.match(tomorrowMsg, /turn to cook tomorrow/);
+  assert.match(tomorrowMsg, /Chicken Karahi/);
+
+  const settleMsg = formatSettlementReminderMessage({
+    flatName: 'Flat 4B Mess',
+    monthLabel: 'December 2026',
+    fromName: 'Ali',
+    toName: 'Tatheer',
+    amountLabel: 'Rs. 1,250',
+  });
+  assert.match(settleMsg, /Salam Ali/);
+  assert.match(settleMsg, /Tatheer: \*Rs\. 1,250\*/);
+});
+
+test('non-destructive backup merge keeps all existing expenses and adds only missing records', async () => {
+  const { computeNonDestructiveMergeDiff } = await import('./backup');
+  const existingExpenses: Expense[] = [
+    {
+      id: 'e-1',
+      date: '2026-12-01',
+      amount: 1450,
+      paidById: 'fm-1',
+      description: 'Chicken 2kg',
+      category: 'Meat & Poultry',
+      splitBetweenIds: ['fm-1', 'fm-2'],
+      createdAt: '2026-12-01T10:00:00Z',
+    },
+  ];
+  const existingSettlements: SettlementPayment[] = [
+    {
+      id: 's-1',
+      monthKey: '2026-12',
+      date: '2026-12-05',
+      fromId: 'fm-2',
+      toId: 'fm-1',
+      amount: 725,
+      method: 'Cash',
+      createdAt: '2026-12-05T10:00:00Z',
+    },
+  ];
+
+  const incomingState = createInitialMessState('2026-12-10');
+  incomingState.expenses = [
+    // Duplicate of existing (case-insensitive)
+    {
+      id: 'imp-dup',
+      date: '2026-12-01',
+      amount: 1450,
+      paidById: 'fm-1',
+      description: 'chicken 2kg',
+      category: 'Meat & Poultry',
+      splitBetweenIds: ['fm-1', 'fm-2'],
+      createdAt: '2026-12-01T10:00:00Z',
+    },
+    // New missing expense to add
+    {
+      id: 'imp-new',
+      date: '2026-12-03',
+      amount: 600,
+      paidById: 'fm-2',
+      description: 'Fresh Vegetables',
+      category: 'Vegetables',
+      splitBetweenIds: ['fm-1', 'fm-2'],
+      createdAt: '2026-12-03T10:00:00Z',
+    },
+  ];
+  incomingState.settlementPayments = [
+    ...existingSettlements,
+    {
+      id: 's-2',
+      monthKey: '2026-12',
+      date: '2026-12-08',
+      fromId: 'fm-3',
+      toId: 'fm-1',
+      amount: 500,
+      method: 'JazzCash',
+      createdAt: '2026-12-08T10:00:00Z',
+    },
+  ];
+
+  const diff = computeNonDestructiveMergeDiff({
+    existingExpenses,
+    existingSettlements,
+    incoming: incomingState,
+  });
+
+  assert.equal(diff.skippedExpenses, 1);
+  assert.equal(diff.newExpenses.length, 1);
+  assert.equal(diff.newExpenses[0].description, 'Fresh Vegetables');
+  assert.equal(diff.skippedSettlements, 1);
+  assert.equal(diff.newSettlements.length, 1);
+  assert.equal(diff.newSettlements[0].amount, 500);
+});
+
+test('tracker analytics ranks most clicked tabs, builds per-member summary, and exports CSV', async () => {
+  const { buildActivityTrackerCsv, summarizeTrackerAnalytics } = await import('./tracker');
+
+  const summary = summarizeTrackerAnalytics(
+    [
+      {
+        uid: 'u1',
+        displayName: 'Tatheer',
+        username: 'tatheer',
+        loginCount: 5,
+        totalClicks: 18,
+        totalActions: 9,
+        tabClicks: { expenses: 10, today: 5, month: 3 },
+        lastTab: 'expenses',
+        lastAction: 'Added Chicken 2kg (Rs. 1,450)',
+        lastSeenAt: '2026-12-11T11:00:00.000Z',
+        lastDevice: 'Windows · Chrome',
+      },
+      {
+        uid: 'u2',
+        displayName: 'Waqar',
+        username: 'waqar',
+        loginCount: 3,
+        totalClicks: 7,
+        totalActions: 4,
+        tabClicks: { expenses: 4, today: 2, group: 1 },
+        lastTab: 'group',
+        lastAction: 'Added to shopping list: Milk',
+        lastSeenAt: '2026-12-11T10:30:00.000Z',
+        lastDevice: 'Android · Chrome',
+      },
+    ],
+    [
+      {
+        uid: 'u1',
+        username: 'tatheer',
+        displayName: 'Tatheer',
+        role: 'admin',
+        status: 'active',
+        joinedAt: '2026-12-01T00:00:00.000Z',
+      },
+      {
+        uid: 'u2',
+        username: 'waqar',
+        displayName: 'Waqar',
+        role: 'member',
+        status: 'active',
+        joinedAt: '2026-12-02T00:00:00.000Z',
+      },
+      {
+        uid: 'u3',
+        username: 'ali',
+        displayName: 'Ali',
+        role: 'member',
+        status: 'active',
+        joinedAt: '2026-12-03T00:00:00.000Z',
+      },
+    ],
+  );
+
+  assert.equal(summary.totalLogins, 8);
+  assert.equal(summary.totalTabClicks, 25);
+  assert.equal(summary.totalActions, 13);
+  assert.equal(summary.activeMembersTracked, 2);
+  assert.equal(summary.topTab?.tab, 'expenses');
+  assert.equal(summary.topTab?.clicks, 14);
+  assert.equal(summary.perMember.length, 3);
+  assert.equal(summary.perMember[0].displayName, 'Tatheer');
+  assert.equal(summary.perMember[0].favoriteTabLabel, 'Expenses');
+  assert.equal(summary.perMember[2].displayName, 'Ali');
+  assert.equal(summary.perMember[2].loginCount, 0);
+
+  const csv = buildActivityTrackerCsv([
+    {
+      id: 'log-1',
+      action: 'expense_edit',
+      summary: 'Updated "Chicken, 2kg"',
+      detail: 'Price updated: Rs. 1,400 → Rs. 1,550',
+      actorUid: 'u1',
+      actorName: 'Tatheer',
+      actorUsername: 'tatheer',
+      device: 'Windows · Chrome',
+      createdAt: '2026-12-11T11:00:00.000Z',
+    },
+  ]);
+  assert.match(csv, /^Timestamp,Member,Username,Type,Summary,Details,Device/);
+  assert.match(csv, /"Updated ""Chicken, 2kg"""/);
+  assert.match(csv, /@tatheer/);
 });

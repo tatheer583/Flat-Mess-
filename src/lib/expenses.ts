@@ -64,6 +64,150 @@ export function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+const CATEGORY_KEYWORDS: Array<{ category: ExpenseCategory; keywords: string[] }> = [
+  {
+    category: 'Meat & Poultry',
+    keywords: [
+      'chicken',
+      'mutton',
+      'beef',
+      'keema',
+      'qeema',
+      'fish',
+      'meat',
+      'egg',
+      'eggs',
+      'anda',
+      'gosht',
+      'wings',
+      'karahi',
+    ],
+  },
+  {
+    category: 'Vegetables',
+    keywords: [
+      'tomato',
+      'tamatar',
+      'onion',
+      'pyaz',
+      'potato',
+      'aloo',
+      'sabzi',
+      'palak',
+      'spinach',
+      'garlic',
+      'lehsan',
+      'ginger',
+      'adrak',
+      'chilli',
+      'coriander',
+      'dhania',
+      'lemon',
+      'bhindi',
+      'gobhi',
+      'carrot',
+      'gajar',
+      'matar',
+      'veg',
+      'salad',
+    ],
+  },
+  {
+    category: 'Dairy & Bread',
+    keywords: [
+      'milk',
+      'doodh',
+      'yogurt',
+      'dahi',
+      'bread',
+      'roti',
+      'naan',
+      'paratha',
+      'butter',
+      'makhan',
+      'cheese',
+      'paneer',
+      'cream',
+      'chai',
+      'tea',
+      'patti',
+    ],
+  },
+  {
+    category: 'Spices & Oil',
+    keywords: [
+      'oil',
+      'ghee',
+      'masala',
+      'spice',
+      'salt',
+      'namak',
+      'sugar',
+      'cheeni',
+      'haldi',
+      'turmeric',
+      'zeera',
+      'cumin',
+      'mirch',
+      'ketchup',
+      'sauce',
+      'vinegar',
+    ],
+  },
+  {
+    category: 'Gas & Utilities',
+    keywords: [
+      'gas',
+      'cylinder',
+      'lpg',
+      'bill',
+      'electric',
+      'water',
+      'bottle',
+      'filter',
+      'soap',
+      'surf',
+      'detergent',
+      'dishwash',
+      'vim',
+      'sponge',
+      'tissue',
+    ],
+  },
+  {
+    category: 'Groceries',
+    keywords: [
+      'rice',
+      'chawal',
+      'atta',
+      'flour',
+      'daal',
+      'dal',
+      'lentil',
+      'chana',
+      'lobia',
+      'rajma',
+      'pasta',
+      'macaroni',
+      'noodle',
+      'grocery',
+      'bazaar',
+      'ration',
+    ],
+  },
+];
+
+export function suggestExpenseCategory(description: string): ExpenseCategory | null {
+  const lower = description.trim().toLowerCase();
+  if (lower.length < 2) return null;
+  for (const group of CATEGORY_KEYWORDS) {
+    if (group.keywords.some((kw) => lower.includes(kw))) {
+      return group.category;
+    }
+  }
+  return null;
+}
+
 export function formatCurrency(amount: number, currency: string = 'Rs.'): string {
   const abs = Math.abs(roundMoney(amount));
   const hasDecimals = Math.abs(abs - Math.round(abs)) > 0.001;

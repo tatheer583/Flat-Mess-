@@ -68,6 +68,37 @@ export function formatPersonalCookAlert({
   ].join('\n');
 }
 
+export function formatTomorrowCookAlert({
+  flatName,
+  date,
+  cookName,
+  lunch,
+  dinner,
+}: Omit<DailyWhatsAppParams, 'tomorrowCookName' | 'includeTomorrow'>): string {
+  const displayDate = formatDisplayDate(date);
+  return [
+    `Salam ${cookName}, heads-up for tomorrow (${displayDate}) at ${flatName}!`,
+    `It's your turn to cook tomorrow.`,
+    `Lunch: ${lunch}`,
+    `Dinner: ${dinner}`,
+    `Please check if we need any groceries tonight.`,
+  ].join('\n');
+}
+
+export function formatSettlementReminderMessage(params: {
+  flatName: string;
+  monthLabel: string;
+  fromName: string;
+  toName: string;
+  amountLabel: string;
+}): string {
+  return [
+    `Salam ${params.fromName}, quick ${params.flatName} mess reminder for ${params.monthLabel}:`,
+    `Pending balance to ${params.toName}: *${params.amountLabel}*`,
+    `Once sent, please mark it paid in the Flat Mess app. Thanks!`,
+  ].join('\n');
+}
+
 export interface MonthlyWhatsAppParams {
   flatName: string;
   monthKey: string;

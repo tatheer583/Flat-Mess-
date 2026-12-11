@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   UserPlus,
   Users,
+  UtensilsCrossed,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
@@ -106,8 +107,8 @@ export function LoginView({
   const [showJoinPwd, setShowJoinPwd] = useState(false);
 
   // Create flat (Admin) form state
-  const [createFlatName, setCreateFlatName] = useState('Flat 4B Mess');
-  const [createFlatId, setCreateFlatId] = useState('flat-4b-mess');
+  const [createFlatName, setCreateFlatName] = useState('Ghareeb Khana Mess');
+  const [createFlatId, setCreateFlatId] = useState('ghareeb-khana-mess');
   const [flatIdManuallyEdited, setFlatIdManuallyEdited] = useState(false);
   const [createAdminName, setCreateAdminName] = useState('');
   const [createLoginId, setCreateLoginId] = useState('');
@@ -170,7 +171,7 @@ export function LoginView({
 
     const cleanFlatId = normalizeFlatId(joinFlatId);
     if (!isValidFlatGroupId(cleanFlatId)) {
-      setLocalError('Enter a valid Flat Group ID (e.g. flat-4b-mess).');
+      setLocalError('Enter a valid Flat Group ID (e.g. ghareeb-khana-mess).');
       return;
     }
     const cleanCode = normalizeInviteCode(joinInviteCode);
@@ -286,93 +287,78 @@ export function LoginView({
   const authActionsDisabled = busy || firebaseConfigStatus.productionDemoBlocked;
 
   return (
-    <div className="min-h-screen bg-[#FBF6EB] text-stone-900 flex flex-col justify-center px-4 py-10">
-      <div className="w-full max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-        {/* Left: Private Group Brand & Security Trust */}
+    <div className="min-h-screen text-stone-900 flex flex-col justify-center px-4 py-12">
+      <div className="w-full max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+        {/* Left: Clean Editorial Brand Panel */}
         <motion.section
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.2 }}
+          transition={{ duration: 0.22 }}
           className="lg:col-span-5 space-y-6"
         >
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#FFFDF9] border border-[#E7DEC9] text-xs font-medium text-[#1B4D3E]">
-            <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Private Flat Members Only</span>
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl fm-btn-primary flex items-center justify-center shrink-0">
+              <UtensilsCrossed className="w-5 h-5 text-white" aria-hidden="true" />
+            </div>
+            <div>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#1B4D3E]">
+                <Lock className="w-3 h-3" aria-hidden="true" />
+                <span>Private Flat</span>
+              </span>
+              <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-900 leading-none">
+                Ghareeb Khana Mess
+              </h1>
+            </div>
           </div>
 
-          <div className="space-y-3">
-            <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-900">
-              Flat Mess
-            </h1>
-            <p className="text-sm sm:text-base text-stone-600 leading-relaxed">
-              This workspace is private to our flat group. Enter your assigned{' '}
-              <strong className="text-stone-800">username</strong> and{' '}
-              <strong className="text-stone-800">password</strong> to view today&apos;s
-              cook, attendance, groceries, and monthly mess ledger.
-            </p>
-          </div>
+          <p className="text-sm sm:text-base text-stone-600 leading-relaxed max-w-sm">
+            Daily cooking turns, weekly menu, groceries, and shared monthly bills — all in one private place for our flat.
+          </p>
 
-          <ul className="space-y-3 text-xs sm:text-sm text-stone-700">
-            <li className="flex items-start gap-2.5">
-              <ShieldCheck className="w-4 h-4 text-[#1B4D3E] mt-0.5 shrink-0" aria-hidden="true" />
-              <span>
-                <strong className="text-stone-900">Members-only access:</strong>{' '}
-                Outsiders cannot view our menu, expenses, or phone numbers.
-              </span>
-            </li>
-            <li className="flex items-start gap-2.5">
-              <Users className="w-4 h-4 text-[#1B4D3E] mt-0.5 shrink-0" aria-hidden="true" />
-              <span>
-                <strong className="text-stone-900">5 personal logins, 1 live flat:</strong>{' '}
-                Each roommate logs in with their own password and stays synced in real time.
-              </span>
-            </li>
-            <li className="flex items-start gap-2.5">
-              <KeyRound className="w-4 h-4 text-[#1B4D3E] mt-0.5 shrink-0" aria-hidden="true" />
-              <span>
-                <strong className="text-stone-900">Server-verified security:</strong>{' '}
-                Passwords are verified by Firebase Auth — never stored in browser code.
-              </span>
-            </li>
-          </ul>
+          <div className="flex flex-wrap gap-2">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFFDF9] border border-[#E6DCC6] text-xs font-medium text-stone-700 shadow-2xs">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
+              <span>Members only</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFFDF9] border border-[#E6DCC6] text-xs font-medium text-stone-700 shadow-2xs">
+              <Users className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
+              <span>Live sync</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFFDF9] border border-[#E6DCC6] text-xs font-medium text-stone-700 shadow-2xs">
+              <KeyRound className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
+              <span>Personal login</span>
+            </span>
+          </div>
 
           {firebaseConfigStatus.hasPartialEnvConfig ? (
             <div
               role="alert"
               className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900 space-y-1"
             >
-              <p className="font-semibold">Incomplete Firebase environment configuration</p>
+              <p className="font-semibold">Firebase setup incomplete</p>
               <p className="leading-relaxed">
-                Missing required <code className="font-mono">VITE_FIREBASE_*</code> keys:{' '}
+                Missing:{' '}
                 <code className="font-mono font-semibold">
                   {firebaseConfigStatus.missingEnvKeys.join(', ')}
                 </code>
-                . See <code className="font-mono">DEPLOYMENT.md</code>.
               </p>
             </div>
           ) : firebaseConfigStatus.productionDemoBlocked ? (
             <div
               role="alert"
-              className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900 space-y-1.5"
+              className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900 space-y-1"
             >
-              <p className="font-semibold">
-                Production Firebase configuration required (Demo blocked)
-              </p>
+              <p className="font-semibold">Connect your Firebase project</p>
               <p className="leading-relaxed">
-                This production build is still pointing to the bundled demo project (
-                <code className="font-mono">{firebaseProjectId}</code>). Configure your own
-                Firebase project via GitHub Actions Variables (
-                <code className="font-mono">VITE_FIREBASE_*</code>) or{' '}
-                <code className="font-mono">firebase-applet-config.json</code>.
+                Demo project (<code className="font-mono">{firebaseProjectId}</code>) is blocked in production. Add your Firebase config in{' '}
+                <code className="font-mono">firebase-applet-config.json</code> or GitHub Variables.
               </p>
             </div>
           ) : firebaseConfigStatus.isDemoProject ? (
             <div className="rounded-xl border border-amber-300/80 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 space-y-1">
-              <p className="font-semibold">Demo Firebase Mode (Development Only — Not Production)</p>
+              <p className="font-semibold">Demo Mode (Local Dev)</p>
               <p className="leading-relaxed">
-                Project: <code className="font-mono">{firebaseProjectId}</code> · DB:{' '}
-                <code className="font-mono">{firebaseConfigStatus.displayDatabaseId}</code>.
-                Connect your own Firebase project before deploying live.
+                Project: <code className="font-mono">{firebaseProjectId}</code>
               </p>
             </div>
           ) : null}
@@ -382,8 +368,8 @@ export function LoginView({
         <motion.section
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.2, delay: 0.04 }}
-          className="lg:col-span-7 bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl shadow-sm overflow-hidden"
+          transition={{ duration: 0.22, delay: 0.04 }}
+          className="lg:col-span-7 fm-card overflow-hidden"
         >
           {stage === 'needsGroup' ? (
             <div className="px-6 py-4 bg-[#F5EFE1] border-b border-[#E7DEC9] flex flex-wrap items-center justify-between gap-3">
@@ -444,10 +430,10 @@ export function LoginView({
               <form onSubmit={(e) => void handleSubmitSignIn(e)} className="space-y-4">
                 <div className="space-y-1">
                   <h2 className="text-xl font-bold text-stone-900">
-                    Member Login
+                    Welcome back
                   </h2>
                   <p className="text-xs text-stone-500">
-                    Enter your flat member username and password to continue.
+                    Sign in with the unique username and password from your Flat Admin.
                   </p>
                 </div>
 
@@ -456,7 +442,7 @@ export function LoginView({
                     htmlFor="member-login-id"
                     className="block text-xs font-medium text-stone-700"
                   >
-                    Username (Login Name)
+                    Username
                   </label>
                   <input
                     id="member-login-id"
@@ -464,10 +450,10 @@ export function LoginView({
                     autoComplete="username"
                     autoFocus
                     required
-                    placeholder="Enter your username"
+                    placeholder="e.g. tatheer"
                     value={loginId}
                     onChange={(e) => setLoginId(e.target.value)}
-                    className="w-full rounded-xl border border-[#E7DEC9] bg-[#F5EFE1] px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
+                    className="w-full rounded-xl fm-input px-3.5 py-2.5 text-sm placeholder:text-stone-400"
                   />
                 </div>
 
@@ -485,7 +471,7 @@ export function LoginView({
                       onClick={() => void handleResetPasswordClick()}
                       className="text-xs font-medium text-[#1B4D3E] hover:underline cursor-pointer"
                     >
-                      Forgot password?
+                      Forgot?
                     </button>
                   </div>
                   <div className="relative">
@@ -497,7 +483,7 @@ export function LoginView({
                       placeholder="Enter your password"
                       value={loginPassword}
                       onChange={(e) => setLoginPassword(e.target.value)}
-                      className="w-full rounded-xl border border-[#E7DEC9] bg-[#F5EFE1] pl-3.5 pr-11 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
+                      className="w-full rounded-xl fm-input pl-3.5 pr-11 py-2.5 text-sm placeholder:text-stone-400"
                     />
                     <button
                       type="button"
@@ -517,19 +503,19 @@ export function LoginView({
                 <button
                   type="submit"
                   disabled={authActionsDisabled}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#1B4D3E] text-white py-3 px-4 text-sm font-semibold hover:bg-[#143B2F] transition-colors disabled:opacity-60 cursor-pointer min-h-[46px]"
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl fm-btn-primary py-3 px-4 text-sm font-semibold disabled:opacity-60 cursor-pointer min-h-[46px]"
                 >
                   <LogIn className="w-4 h-4" aria-hidden="true" />
-                  <span>{busy ? 'Signing in...' : 'Sign In to Flat Mess'}</span>
+                  <span>{busy ? 'Signing in...' : 'Sign In'}</span>
                 </button>
 
-                <div className="pt-4 border-t border-[#E7DEC9] flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500">
+                <div className="pt-4 border-t border-[#EDE4D1] flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500">
                   <button
                     type="button"
                     onClick={() => switchMode('join')}
                     className="text-[#1B4D3E] font-medium hover:underline cursor-pointer"
                   >
-                    Activate with Invite Code
+                    Have an invite code?
                   </button>
                   <button
                     type="button"
@@ -537,7 +523,7 @@ export function LoginView({
                     onClick={() => void onSignInWithGoogle()}
                     className="text-stone-600 hover:text-stone-900 hover:underline cursor-pointer disabled:opacity-50"
                   >
-                    Google Sign-In
+                    Sign in with Google
                   </button>
                 </div>
               </form>
@@ -548,11 +534,11 @@ export function LoginView({
               <form onSubmit={(e) => void handleSubmitJoin(e)} className="space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <div className="space-y-0.5">
-                    <h2 className="text-lg font-semibold text-stone-900">
-                      Activate Member Access
+                    <h2 className="text-lg font-bold text-stone-900">
+                      Join Your Flat
                     </h2>
                     <p className="text-xs text-stone-500">
-                      Enter the Flat Group ID and Invite Passcode shared by your Flat Admin.
+                      Enter the Group ID and invite code from your Admin.
                     </p>
                   </div>
                   {stage === 'signedOut' ? (
@@ -579,7 +565,7 @@ export function LoginView({
                       id="join-flat-id"
                       type="text"
                       required
-                      placeholder="e.g. flat-4b-mess"
+                      placeholder="e.g. ghareeb-khana-mess"
                       value={joinFlatId}
                       onChange={(e) => setJoinFlatId(e.target.value)}
                       className="w-full rounded-xl border border-[#E7DEC9] bg-[#F5EFE1] px-3 py-2 text-sm font-mono text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
@@ -752,7 +738,7 @@ export function LoginView({
                       id="create-flat-name"
                       type="text"
                       required
-                      placeholder="e.g. Flat 4B Mess"
+                      placeholder="e.g. Ghareeb Khana Mess"
                       value={createFlatName}
                       onChange={(e) => handleFlatNameChange(e.target.value)}
                       className="w-full rounded-xl border border-[#E7DEC9] bg-[#F5EFE1] px-3 py-2 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
@@ -770,7 +756,7 @@ export function LoginView({
                       id="create-flat-id"
                       type="text"
                       required
-                      placeholder="e.g. flat-4b-mess"
+                      placeholder="e.g. ghareeb-khana-mess"
                       value={createFlatId}
                       onChange={(e) => {
                         setFlatIdManuallyEdited(true);

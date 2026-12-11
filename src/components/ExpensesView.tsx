@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Lock, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { CopyPlus, Lock, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { formatCompactDate, formatMonthLabel, getMonthKeyFromIso } from '../lib/dates';
-import { formatCurrency, validateExpenseInput } from '../lib/expenses';
+import {
+  formatCurrency,
+  suggestExpenseCategory,
+  validateExpenseInput,
+} from '../lib/expenses';
 import { canModifyExpense, getEatingFlatmateIds } from '../lib/groupAuth';
 import {
   EXPENSE_CATEGORIES,
@@ -11,6 +15,19 @@ import {
   type MessState,
 } from '../lib/types';
 import { ExpenseTrendGraph } from './ExpenseTrendGraph';
+
+const QUICK_EXPENSE_PRESETS: Array<{
+  label: string;
+  description: string;
+  category: ExpenseCategory;
+}> = [
+  { label: 'Chicken', description: 'Chicken', category: 'Meat & Poultry' },
+  { label: 'Vegetables', description: 'Fresh vegetables', category: 'Vegetables' },
+  { label: 'Milk & Bread', description: 'Milk & bread', category: 'Dairy & Bread' },
+  { label: 'Atta / Rice', description: 'Atta / Rice', category: 'Groceries' },
+  { label: 'Oil & Spices', description: 'Cooking oil & spices', category: 'Spices & Oil' },
+  { label: 'Gas / Water', description: 'Gas / water refill', category: 'Gas & Utilities' },
+];
 
 export interface ExpensePrefillDraft {
   id: number;
@@ -58,6 +75,7 @@ export function ExpensesView({
   );
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<ExpenseCategory>('Groceries');
+  const [categoryManuallyPicked, setCategoryManuallyPicked] = useState(false);
   const [splitBetweenIds, setSplitBetweenIds] = useState<string[]>(allFlatmateIds);
 
   const eatingIdsForDate = useMemo(
@@ -72,8 +90,18 @@ export function ExpensesView({
   const [searchQuery, setSearchQuery] = useState('');
   const [monthFilter, setMonthFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [payerFilter, setPayerFilter] = useState<string>('all');
 
+  const formSectionRef = useRef<HTMLElement>(null);
   const amountInputRef = useRef<HTMLInputElement>(null);
+
+  const defaultPayerId = useMemo(
+    () =>
+      activeFlatmateId && allFlatmateIds.includes(activeFlatmateId)
+        ? activeFlatmateId
+        : state.flatmates[0]?.id ?? '',
+    [activeFlatmateId, allFlatmateIds, state.flatmates],
+  );
 
   useEffect(() => {
     if (!editingId) {
@@ -144,6 +172,9 @@ export function ExpensesView({
         if (categoryFilter !== 'all' && exp.category !== categoryFilter) {
           return false;
         }
+        if (payerFilter !== 'all' && exp.paidById !== payerFilter) {
+          return false;
+        }
         if (q) {
           const payerName = (flatmateById.get(exp.paidById) ?? '').toLowerCase();
           return (
@@ -155,20 +186,39 @@ export function ExpensesView({
         return true;
       })
       .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
-  }, [state.expenses, monthFilter, categoryFilter, searchQuery, flatmateById]);
+  }, [state.expenses, monthFilter, categoryFilter, payerFilter, searchQuery, flatmateById]);
 
   const filteredTotal = useMemo(
     () => filteredExpenses.reduce((sum, e) => sum + e.amount, 0),
     [filteredExpenses],
   );
 
+  const todayTotal = useMemo(
+    () =>
+      state.expenses
+        .filter((e) => e.date === todayIso)
+        .reduce((sum, e) => sum + e.amount, 0),
+    [state.expenses, todayIso],
+  );
+
+  const parsedLiveAmount = useMemo(() => {
+    const num = Number(amount);
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  }, [amount]);
+
+  const perPersonShare = useMemo(() => {
+    if (parsedLiveAmount <= 0 || splitBetweenIds.length === 0) return 0;
+    return parsedLiveAmount / splitBetweenIds.length;
+  }, [parsedLiveAmount, splitBetweenIds.length]);
+
   const resetForm = () => {
     setEditingId(null);
     setDate(todayIso);
     setAmount('');
-    setPaidById(state.flatmates[0]?.id ?? '');
+    setPaidById(defaultPayerId);
     setDescription('');
     setCategory('Groceries');
+    setCategoryManuallyPicked(false);
     setSplitBetweenIds(allFlatmateIds);
     setErrors({});
   };
@@ -238,11 +288,41 @@ export function ExpensesView({
     setPaidById(exp.paidById);
     setDescription(exp.description);
     setCategory(exp.category);
+    setCategoryManuallyPicked(true);
     setSplitBetweenIds(
       exp.splitBetweenIds.filter((id) => allFlatmateIds.includes(id)),
     );
     setErrors({});
     setFormNotice(null);
+    formSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    amountInputRef.current?.focus();
+  };
+
+  const repeatExpense = (exp: Expense) => {
+    setEditingId(null);
+    setDate(todayIso);
+    setAmount(String(exp.amount));
+    setPaidById(defaultPayerId);
+    setDescription(exp.description);
+    setCategory(exp.category);
+    setCategoryManuallyPicked(true);
+    const validSplit = exp.splitBetweenIds.filter((id) => allFlatmateIds.includes(id));
+    setSplitBetweenIds(validSplit.length > 0 ? validSplit : allFlatmateIds);
+    setErrors({});
+    setFormNotice(`Copied "${exp.description}" for today — check amount and click Add Expense.`);
+    formSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    amountInputRef.current?.focus();
+    amountInputRef.current?.select();
+  };
+
+  const applyQuickPreset = (preset: {
+    description: string;
+    category: ExpenseCategory;
+  }) => {
+    setDescription(preset.description);
+    setCategory(preset.category);
+    setCategoryManuallyPicked(true);
+    setErrors((p) => ({ ...p, description: '' }));
     amountInputRef.current?.focus();
   };
 
@@ -250,14 +330,14 @@ export function ExpensesView({
     <div className="space-y-8">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
       {/* Expense Entry / Edit Form */}
-      <section className="lg:col-span-5 bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs">
-        <div className="px-6 py-4 border-b border-[#E7DEC9] flex items-center justify-between gap-3">
+      <section ref={formSectionRef} className="lg:col-span-5 fm-card overflow-hidden">
+        <div className="px-6 py-4 fm-card-header flex items-center justify-between gap-3">
           <div>
             <h1 className="text-base font-semibold text-stone-900">
-              {editingId ? 'Edit Mess Expense' : 'Log Daily Expense'}
+              {editingId ? 'Edit Expense' : 'Add Expense'}
             </h1>
             <p className="text-xs text-stone-500">
-              Replaces the kitchen notebook with automatic equal splitting
+              Split shared flat bills equally
             </p>
           </div>
           {editingId ? (
@@ -279,6 +359,26 @@ export function ExpensesView({
               className="px-3.5 py-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-[#1B4D3E]"
             >
               {formNotice}
+            </div>
+          ) : null}
+
+          {!editingId ? (
+            <div className="space-y-1.5">
+              <span className="block text-[11px] font-medium text-stone-500">
+                Quick pick
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_EXPENSE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => applyQuickPreset(preset)}
+                    className="px-2.5 py-1 rounded-full text-xs font-medium bg-[#F7F2E7] border border-[#E6DCC6] text-stone-700 hover:border-[#1B4D3E] hover:text-[#1B4D3E] transition-colors cursor-pointer"
+                  >
+                    + {preset.label}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : null}
 
@@ -359,7 +459,10 @@ export function ExpensesView({
               <select
                 id="expense-category"
                 value={category}
-                onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
+                onChange={(e) => {
+                  setCategory(e.target.value as ExpenseCategory);
+                  setCategoryManuallyPicked(true);
+                }}
                 className="w-full rounded-lg border border-[#E7DEC9] px-3 py-2 text-sm text-stone-900 bg-[#F5EFE1] focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
               >
                 {EXPENSE_CATEGORIES.map((cat) => (
@@ -373,7 +476,7 @@ export function ExpensesView({
 
           <div className="space-y-1.5">
             <label htmlFor="expense-description" className="block text-xs font-medium text-stone-700">
-              What it was for
+              Item / Note
             </label>
             <input
               id="expense-description"
@@ -381,10 +484,15 @@ export function ExpensesView({
               placeholder="e.g. Chicken 2kg, tomatoes & yogurt"
               value={description}
               onChange={(e) => {
-                setDescription(e.target.value);
+                const nextVal = e.target.value;
+                setDescription(nextVal);
                 setErrors((p) => ({ ...p, description: '' }));
+                if (!categoryManuallyPicked) {
+                  const suggested = suggestExpenseCategory(nextVal);
+                  if (suggested) setCategory(suggested);
+                }
               }}
-              className="w-full rounded-lg border border-[#E7DEC9] px-3 py-2 text-sm text-stone-900 bg-[#F5EFE1] focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
+              className="w-full rounded-xl fm-input px-3 py-2 text-sm"
             />
             {errors.description ? (
               <p className="text-xs text-red-600">{errors.description}</p>
@@ -458,17 +566,29 @@ export function ExpensesView({
             ) : null}
           </fieldset>
 
+          {perPersonShare > 0 ? (
+            <div className="px-3.5 py-2.5 rounded-xl bg-[#F7F2E7] border border-[#E6DCC6] flex items-center justify-between gap-2 text-xs">
+              <span className="text-stone-600">
+                Each person&apos;s share ({splitBetweenIds.length}{' '}
+                {splitBetweenIds.length === 1 ? 'member' : 'members'})
+              </span>
+              <span className="font-mono tabular-nums font-bold text-[#1B4D3E]">
+                {formatCurrency(perPersonShare, state.currency)}
+              </span>
+            </div>
+          ) : null}
+
           <button
             type="submit"
             disabled={submitting}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1B4D3E] text-white text-sm font-medium hover:bg-[#143B2F] disabled:opacity-60 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4D3E] cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl fm-btn-primary text-sm font-semibold disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4D3E] cursor-pointer"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
             <span>
               {submitting
                 ? 'Saving...'
                 : editingId
-                  ? 'Save Expense Changes'
+                  ? 'Save Changes'
                   : 'Add Expense'}
             </span>
           </button>
@@ -476,12 +596,19 @@ export function ExpensesView({
       </section>
 
       {/* Expense Ledger Table */}
-      <section className="lg:col-span-7 bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs">
-        <div className="px-6 py-4 border-b border-[#E7DEC9] space-y-3">
+      <section className="lg:col-span-7 fm-card overflow-hidden">
+        <div className="px-6 py-4 fm-card-header space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-base font-semibold text-stone-900">
-              Mess Expense Ledger
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold text-stone-900">
+                Expense History
+              </h2>
+              {todayTotal > 0 ? (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-mono tabular-nums font-semibold text-[#1B4D3E]">
+                  Today: {formatCurrency(todayTotal, state.currency)}
+                </span>
+              ) : null}
+            </div>
             <p className="text-xs text-stone-600 whitespace-nowrap">
               <span className="font-mono tabular-nums">{filteredExpenses.length}</span>{' '}
               {filteredExpenses.length === 1 ? 'entry' : 'entries'}
@@ -494,7 +621,7 @@ export function ExpensesView({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-            <div className="relative sm:col-span-6">
+            <div className="relative sm:col-span-4">
               <Search
                 className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                 aria-hidden="true"
@@ -540,6 +667,22 @@ export function ExpensesView({
                 ))}
               </select>
             </div>
+
+            <div className="sm:col-span-2">
+              <select
+                aria-label="Filter by payer"
+                value={payerFilter}
+                onChange={(e) => setPayerFilter(e.target.value)}
+                className="w-full py-1.5 px-2.5 text-xs rounded-lg border border-[#E7DEC9] bg-[#F5EFE1] text-stone-800 focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
+              >
+                <option value="all">All payers</option>
+                {state.flatmates.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
 
@@ -552,16 +695,17 @@ export function ExpensesView({
             </p>
             <p className="text-xs text-stone-500 max-w-sm mx-auto">
               {state.expenses.length === 0
-                ? 'Use the form on the left to record today’s groceries, meat, bread, or gas bill.'
-                : 'Try clearing the search query or switching to All months.'}
+                ? 'Add groceries, meat, vegetables, or gas on the left.'
+                : 'Try clearing your search or month filter.'}
             </p>
-            {searchQuery || monthFilter !== 'all' || categoryFilter !== 'all' ? (
+            {searchQuery || monthFilter !== 'all' || categoryFilter !== 'all' || payerFilter !== 'all' ? (
               <button
                 type="button"
                 onClick={() => {
                   setSearchQuery('');
                   setMonthFilter('all');
                   setCategoryFilter('all');
+                  setPayerFilter('all');
                 }}
                 className="px-3.5 py-2 rounded-lg border border-[#E7DEC9] text-xs font-medium text-stone-700 hover:bg-[#F5EFE1] cursor-pointer"
               >
@@ -612,6 +756,14 @@ export function ExpensesView({
                               <span>Logged by {exp.createdByName}</span>
                             </>
                           ) : null}
+                          {exp.updatedByName ? (
+                            <>
+                              <span aria-hidden="true"> · </span>
+                              <span className="text-amber-700 font-medium">
+                                Edited by {exp.updatedByName}
+                              </span>
+                            </>
+                          ) : null}
                         </div>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap text-stone-700 align-top">
@@ -622,13 +774,23 @@ export function ExpensesView({
                       </td>
                       <td className="py-3 pl-3 pr-6 text-right whitespace-nowrap align-top">
                         {!editable ? (
-                          <span
-                            title="Only Flat Admin or the member who logged this expense can edit or delete it"
-                            className="inline-flex items-center gap-1 text-[11px] text-stone-400"
-                          >
-                            <Lock className="w-3 h-3" aria-hidden="true" />
-                            <span>Locked</span>
-                          </span>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => repeatExpense(exp)}
+                              title="Log again for today"
+                              aria-label={`Repeat '${exp.description}'`}
+                              className="p-1.5 rounded-lg text-stone-500 hover:text-[#1B4D3E] hover:bg-[#F5EFE1] transition-colors cursor-pointer"
+                            >
+                              <CopyPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <span
+                              title="Only Flat Admin or the member who logged this expense can edit or delete it"
+                              className="inline-flex items-center gap-1 text-[11px] text-stone-400"
+                            >
+                              <Lock className="w-3 h-3" aria-hidden="true" />
+                            </span>
+                          </div>
                         ) : confirmDeleteId === exp.id ? (
                           <div className="inline-flex items-center gap-1 text-xs">
                             <button
@@ -652,6 +814,15 @@ export function ExpensesView({
                           </div>
                         ) : (
                           <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => repeatExpense(exp)}
+                              title="Log again for today"
+                              aria-label={`Repeat '${exp.description}'`}
+                              className="p-1.5 rounded-lg text-stone-500 hover:text-[#1B4D3E] hover:bg-[#F5EFE1] transition-colors cursor-pointer"
+                            >
+                              <CopyPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => {

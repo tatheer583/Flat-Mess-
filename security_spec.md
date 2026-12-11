@@ -9,8 +9,9 @@
    - Only users with an `active` membership doc under `/flats/{flatId}/members/{request.auth.uid}` can read or interact with `/flats/{flatId}` and its subcollections (`expenses`, `settlements`, `groceries`, `chatMessages`).
    - Joining a flat requires BOTH a valid `flatId` AND a matching `inviteCode` verified server-side against `/flats/{flatId}/meta/invite` while `allowJoin == true`.
    - `/flats/{flatId}/meta/invite` is readable and writable **only by flat Admins** (`isFlatAdmin(flatId)`). Admins can rotate the invite code or lock new joins (`allowJoin = false`) at any time.
-5. **Role-Based Access Control (Admin vs. Member)**:
-   - **Admins** can update flat settings (`flatName`, `currency`, `monthlyBudgetLimit`, `rotaStartDate`, `flatmates`, `weeklyMenu`, `reminderConfig`), manage member roles/revocation, rotate/lock invite passcodes, and moderate expenses/settlements/groceries.
+5. **Single-Admin Role-Based Access Control (1 Owner Admin + Flat Members)**:
+   - **Strictly One Admin**: Only the single flat owner (`ownerUid == request.auth.uid`) holds Admin privileges. No other member can be created with or promoted to `admin`.
+   - **Single Admin** can update flat settings (`flatName`, `currency`, `monthlyBudgetLimit`, `rotaStartDate`, `flatmates`, `weeklyMenu`, `reminderConfig`), create unique member logins, revoke/remove members, rotate/lock invite passcodes, and moderate expenses/settlements/groceries.
    - **Members** can log expenses, edit/delete **only their own** expenses (`createdByUid == request.auth.uid`), swap cooks (`cookOverrides`), toggle daily meal attendance (`mealAttendance`), mark settlements paid, and collaborate on the shared grocery list.
    - Members **cannot** self-promote to `admin` or reactivate their own `revoked` status, and no one can demote or remove the flat `ownerUid`.
 6. **Data Validation & Immutable Audit Fields**:
@@ -30,3 +31,5 @@
 8. Member editing or deleting another member's expense (`existing().createdByUid != request.auth.uid`).
 9. Shadow/ghost field injection (`isAdmin: true`, rejected by `keys().hasOnly(...)`).
 10. Invalid expense/settlement values (`amount <= 0`, `fromId == toId`, oversized description/ID, client-forged `createdAt`).
+11. Tampering with `/flats/{flatId}/activityLogs/{logId}` or `/flats/{flatId}/analytics/{memberUid}` — activity logs are strictly append-only (`allow update, delete: if false`), and analytics docs allow each active member to update only their own usage/tab-click record (`request.auth.uid == memberUid`, `allow delete: if false`).
+12. Destructive schema migrations — new Firestore fields (`schemaVersion`, `lastSeenAt`, `lastDevice`, `updatedAt`, `updatedByName`) must remain **optional** in `firestore.rules` so future app updates never break or erase existing flat data.

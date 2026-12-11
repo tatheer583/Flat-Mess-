@@ -1,7 +1,7 @@
 {
-  "name": "Flat Mess — Menu, Cook Rota & Expenses",
-  "short_name": "Flat Mess",
-  "description": "Shared weekly menu, rotating cook schedule, expense splitting, monthly settlements, and reminders for flatmates.",
+  "name": "Ghareeb Khana Mess — Menu, Cook Rota & Expenses",
+  "short_name": "Ghareeb Khana",
+  "description": "Shared weekly menu, rotating cook schedule, expense splitting, monthly settlements, and reminders for Ghareeb Khana Mess.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

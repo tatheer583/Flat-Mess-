@@ -240,26 +240,26 @@ export function MenuRotaView({
   return (
     <form onSubmit={handleSaveAll} className="space-y-8">
       {/* Header action strip */}
-      <div className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shadow-xs">
+      <div className="fm-card px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-base font-semibold text-stone-900">
-            Weekly Menu &amp; Cook Rotation Order
+            Weekly Menu &amp; Cook Order
           </h1>
           <p className="text-xs text-stone-500">
-            Customize your 7-day meals, dish pictures, and flatmate turn order
+            Edit dishes, photos, and daily turn order
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
           {!isAdmin ? (
-            <span className="px-3 py-1.5 rounded-lg bg-[#F5EFE1] border border-[#E7DEC9] text-xs font-medium text-stone-600">
-              View-only for Members · Flat Admin edits menu &amp; rota
+            <span className="px-3 py-1.5 rounded-xl bg-[#F7F2E7] border border-[#E6DCC6] text-xs font-medium text-stone-600">
+              View only · Admin can edit
             </span>
           ) : (
             <>
               {confirmReset ? (
                 <div className="inline-flex items-center gap-2 text-xs">
-                  <span className="text-stone-600">Restore sample flat data?</span>
+                  <span className="text-stone-600">Reset to sample data?</span>
                   <button
                     type="button"
                     onClick={() => {
@@ -268,12 +268,12 @@ export function MenuRotaView({
                     }}
                     className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white font-medium hover:bg-red-700 cursor-pointer"
                   >
-                    Confirm reset
+                    Confirm
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmReset(false)}
-                    className="px-2.5 py-1.5 rounded-lg border border-[#E7DEC9] text-stone-700 hover:bg-[#F5EFE1] cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg fm-btn-secondary text-stone-700 cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -282,10 +282,10 @@ export function MenuRotaView({
                 <button
                   type="button"
                   onClick={() => setConfirmReset(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-700 text-xs font-medium hover:bg-[#F5EFE1] whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl fm-btn-secondary text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
                 >
                   <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Reset sample data</span>
+                  <span>Reset Sample</span>
                 </button>
               )}
 
@@ -293,15 +293,15 @@ export function MenuRotaView({
                 type="submit"
                 whileHover={{ scale: 1.015 }}
                 whileTap={{ scale: 0.98 }}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1B4D3E] text-white text-sm font-medium hover:bg-[#143B2F] transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl fm-btn-primary text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
               >
                 {savedNotice ? (
                   <>
                     <Check className="w-4 h-4" aria-hidden="true" />
-                    <span>Saved</span>
+                    <span>Saved!</span>
                   </>
                 ) : (
-                  <span>Save Menu &amp; Order</span>
+                  <span>Save Changes</span>
                 )}
               </motion.button>
             </>
@@ -311,13 +311,13 @@ export function MenuRotaView({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Editable 7-Day Weekly Menu with Dish Photos */}
-        <section className="lg:col-span-7 bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs">
-          <div className="px-6 py-4 border-b border-[#E7DEC9]">
+        <section className="lg:col-span-7 fm-card overflow-hidden">
+          <div className="px-6 py-4 fm-card-header">
             <h2 className="text-base font-semibold text-stone-900">
-              7-Day Weekly Mess Menu
+              7-Day Menu
             </h2>
             <p className="text-xs text-stone-500">
-              Weekdays: Dinner only · Weekend (Sat &amp; Sun): Lunch &amp; Dinner · Upload custom dish pictures anytime
+              Lunch &amp; dinner for each day
             </p>
           </div>
 
@@ -358,34 +358,38 @@ export function MenuRotaView({
                         <button
                           type="button"
                           onClick={() => onOpenMethod(day.day)}
-                          aria-label={`Method for ${day.label} ${day.dinner}`}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#E7DEC9] bg-[#F5EFE1] text-xs font-medium text-[#1B4D3E] hover:bg-[#EFE7D4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          aria-label={`Recipe for ${day.label} ${day.dinner}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#E6DCC6] bg-[#F7F2E7] text-xs font-medium text-[#1B4D3E] hover:bg-[#EFE7D4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <ChefHat className="w-3 h-3" aria-hidden="true" />
-                          <span>Method</span>
+                          <span>Recipe</span>
                         </button>
-                        <label className="inline-flex items-center gap-1 text-xs font-medium text-stone-700 hover:text-[#1B4D3E] hover:underline cursor-pointer">
-                          <Camera className="w-3 h-3" aria-hidden="true" />
-                          <span>
-                            {uploadingDay === day.day ? 'Uploading...' : 'Photo'}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            disabled={uploadingDay === day.day}
-                            onChange={(e) => handleDayPhotoUpload(day.day, e)}
-                            className="sr-only"
-                            aria-label={`Upload picture for ${day.label}`}
-                          />
-                        </label>
-                        {isCustomPhoto ? (
-                          <button
-                            type="button"
-                            onClick={() => void onResetDishPhoto(day.day)}
-                            className="text-xs text-stone-500 hover:text-stone-800 underline cursor-pointer"
-                          >
-                            Reset
-                          </button>
+                        {isAdmin ? (
+                          <>
+                            <label className="inline-flex items-center gap-1 text-xs font-medium text-stone-700 hover:text-[#1B4D3E] hover:underline cursor-pointer">
+                              <Camera className="w-3 h-3" aria-hidden="true" />
+                              <span>
+                                {uploadingDay === day.day ? 'Uploading...' : 'Photo'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                disabled={uploadingDay === day.day}
+                                onChange={(e) => handleDayPhotoUpload(day.day, e)}
+                                className="sr-only"
+                                aria-label={`Upload picture for ${day.label}`}
+                              />
+                            </label>
+                            {isCustomPhoto ? (
+                              <button
+                                type="button"
+                                onClick={() => void onResetDishPhoto(day.day)}
+                                className="text-xs text-stone-500 hover:text-stone-800 underline cursor-pointer"
+                              >
+                                Reset
+                              </button>
+                            ) : null}
+                          </>
                         ) : null}
                       </div>
                     </div>
@@ -431,13 +435,13 @@ export function MenuRotaView({
         </section>
 
         {/* Flatmates & Cooking Order */}
-        <section className="lg:col-span-5 bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs">
-          <div className="px-6 py-4 border-b border-[#E7DEC9]">
+        <section className="lg:col-span-5 fm-card overflow-hidden">
+          <div className="px-6 py-4 fm-card-header">
             <h2 className="text-base font-semibold text-stone-900">
-              Flatmates &amp; Cooking Order ({flatmates.length})
+              Cook Order ({flatmates.length})
             </h2>
             <p className="text-xs text-stone-500">
-              Round-robin 1 person per day (cooks food, washes plates &amp; cleans kitchen)
+              1 person per day in turn order
             </p>
           </div>
 
@@ -476,7 +480,7 @@ export function MenuRotaView({
 
             <div className="space-y-1">
               <label htmlFor="rota-start-date" className="block text-xs font-medium text-stone-700">
-                Rotation cycle start date (Cook #1 cooks on this day)
+                Cycle start date (Cook #1 starts here)
               </label>
               <input
                 id="rota-start-date"
@@ -594,10 +598,10 @@ export function MenuRotaView({
             <div className="pt-4 border-t border-[#E7DEC9] space-y-2.5">
               <div>
                 <span className="block text-xs font-medium text-stone-700">
-                  Backup &amp; Restore Flat Data
+                  Backup &amp; Restore
                 </span>
                 <span className="block text-xs text-stone-500">
-                  Export or restore menu, cook order, recipes, and expenses as JSON
+                  Save a copy or safely merge missing records (never deletes existing data)
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -612,7 +616,7 @@ export function MenuRotaView({
                 {isAdmin && onImportWorkspace ? (
                   <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E7DEC9] bg-[#F5EFE1] text-stone-800 text-xs font-medium hover:bg-[#EFE7D4] cursor-pointer">
                     <Upload className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
-                    <span>Import Backup</span>
+                    <span>Safe Merge</span>
                     <input
                       type="file"
                       accept="application/json,.json"

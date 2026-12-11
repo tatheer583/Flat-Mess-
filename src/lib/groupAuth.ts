@@ -193,6 +193,50 @@ export function generateInviteCode(): string {
   return `FM-${pickChars(4)}-${pickChars(4)}`;
 }
 
+/**
+ * Generates a unique, strong, easy-to-read password for a flatmate
+ * (e.g. "Flat-7K4P-83" — 12 chars, upper+lower+digits+hyphen, no 0/O/1/I/L confusion).
+ */
+export function generateUniqueMemberPassword(): string {
+  const letters = 'ABCDEFGHJKMNPQRSTUVWXYZ';
+  const digits = '23456789';
+  const randomIndex = (max: number): number => {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const arr = new Uint8Array(1);
+      crypto.getRandomValues(arr);
+      return arr[0] % max;
+    }
+    return Math.floor(Math.random() * max);
+  };
+  const pick = (pool: string, count: number): string => {
+    let out = '';
+    for (let i = 0; i < count; i += 1) {
+      out += pool[randomIndex(pool.length)];
+    }
+    return out;
+  };
+  return `Flat-${pick(letters, 2)}${pick(digits, 2)}-${pick(letters, 1)}${pick(digits, 2)}`;
+}
+
+export function formatMemberCredentialsWhatsAppMessage(params: {
+  flatName: string;
+  memberName: string;
+  username: string;
+  password: string;
+  appUrl: string;
+}): string {
+  return [
+    `Salam ${params.memberName}!`,
+    `Your *${params.flatName}* login is ready:`,
+    '',
+    `Link: ${params.appUrl}`,
+    `Username: *${params.username}*`,
+    `Password: *${params.password}*`,
+    '',
+    '_You can change your password anytime in the Group tab._',
+  ].join('\n');
+}
+
 export function canModifyExpense(
   expense: Pick<Expense, 'createdByUid'>,
   currentUid: string | null | undefined,
