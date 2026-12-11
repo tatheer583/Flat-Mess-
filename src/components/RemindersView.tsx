@@ -1,15 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, Bot, Check, Copy, ExternalLink, Send } from 'lucide-react';
-import {
-  fetchBotStatusApi,
-  triggerBotReminderNowApi,
-  type WhatsAppBotStatus,
-} from '../lib/api';
+import { Bell, Check, Copy, ExternalLink, MessageSquare } from 'lucide-react';
 import { copyTextToClipboard } from '../lib/clipboard';
 import { formatDisplayDate } from '../lib/dates';
 import {
   buildWhatsAppShareUrl,
   formatPersonalCookAlert,
+  formatTomorrowCookAlert,
 } from '../lib/messages';
 import { getSevenDayRota } from '../lib/rota';
 import { formatTime12h } from '../lib/scheduler';
@@ -41,35 +37,15 @@ export function RemindersView({
   isAdmin = true,
   onUpdateReminderConfig,
   onLogReminder,
-  onMergeReminderLogs,
 }: RemindersViewProps) {
   const [config, setConfig] = useState<ReminderConfig>(state.reminderConfig);
   const [savedConfig, setSavedConfig] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [botNotice, setBotNotice] = useState<string | null>(null);
-  const [sendingSlot, setSendingSlot] = useState<'morning' | 'afternoon' | null>(
-    null,
-  );
-  const [botStatus, setBotStatus] = useState<WhatsAppBotStatus | null>(null);
 
   useEffect(() => {
     setConfig(state.reminderConfig);
   }, [state.reminderConfig]);
-
-  const flatmatePhoneSignature = useMemo(
-    () => state.flatmates.map((f) => `${f.id}:${f.phone}`).join('|'),
-    [state.flatmates],
-  );
-
-  useEffect(() => {
-    let active = true;
-    fetchBotStatusApi().then((status) => {
-      if (active) setBotStatus(status);
-    });
-    return () => {
-      active = false;
-    };
-  }, [flatmatePhoneSignature]);
 
   const rota = useMemo(
     () =>
@@ -89,7 +65,9 @@ export function RemindersView({
     ],
   );
   const todayEntry = rota[0];
+  const tomorrowEntry = rota[1];
   const todayCookName = todayEntry?.cook?.name ?? 'Unassigned';
+  const tomorrowCookName = tomorrowEntry?.cook?.name ?? 'Unassigned';
 
   const morningLabel = formatTime12h(config.morningTime || '09:00');
   const afternoonLabel = formatTime12h(config.afternoonTime || '16:00');
@@ -136,6 +114,37 @@ export function RemindersView({
     ],
   );
 
+  const tomorrowPreview = useMemo(
+    () =>
+      tomorrowEntry
+        ? formatTomorrowCookAlert({
+            flatName: state.flatName,
+            date: tomorrowEntry.date,
+            cookName: tomorrowCookName,
+            lunch: tomorrowEntry.lunch,
+            dinner: tomorrowEntry.dinner,
+          })
+        : '',
+    [
+      state.flatName,
+      tomorrowEntry,
+      tomorrowCookName,
+    ],
+  );
+
+  const morningWhatsAppUrl = buildWhatsAppShareUrl(
+    morningPreview,
+    todayEntry?.cook?.phone,
+  );
+  const afternoonWhatsAppUrl = buildWhatsAppShareUrl(
+    afternoonPreview,
+    todayEntry?.cook?.phone,
+  );
+  const tomorrowWhatsAppUrl = buildWhatsAppShareUrl(
+    tomorrowPreview,
+    tomorrowEntry?.cook?.phone,
+  );
+
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) return;
@@ -150,29 +159,24 @@ export function RemindersView({
     }
   };
 
-  const handleRunBotSlotNow = async (slot: 'morning' | 'afternoon') => {
-    setSendingSlot(slot);
-    const result = await triggerBotReminderNowApi(slot, {
-      flatName: state.flatName,
-      flatmates: state.flatmates,
-      rotaStartDate: state.rotaStartDate,
-      cookOverrides: state.cookOverrides,
-      weeklyMenu: state.weeklyMenu,
-      reminderConfig: config,
+  const logWhatsAppSend = (params: {
+    date: string;
+    cookName: string;
+    phone?: string;
+    slot: 'morning' | 'afternoon' | 'manual';
+    message: string;
+    detail: string;
+  }) => {
+    onLogReminder({
+      date: params.date,
+      cookName: params.cookName,
+      recipientPhone: params.phone,
+      slot: params.slot,
+      message: params.message,
+      channel: 'WhatsApp Copy',
+      deliveryStatus: 'Sent',
+      statusDetail: params.detail,
     });
-    setSendingSlot(null);
-
-    if (result) {
-      onMergeReminderLogs(result.state.reminderLogs);
-      const label = slot === 'morning' ? morningLabel : afternoonLabel;
-      setBotNotice(
-        `${slot === 'morning' ? 'Morning' : 'Afternoon'} (${label}) bot alert processed for ${result.entry.cookName}: ${result.entry.deliveryStatus ?? 'Queued'}.`,
-      );
-      window.setTimeout(() => setBotNotice(null), 5000);
-    } else {
-      setBotNotice('Unable to reach reminder bot endpoint.');
-      window.setTimeout(() => setBotNotice(null), 4000);
-    }
   };
 
   const handleTriggerBrowserNotification = async () => {
@@ -225,27 +229,27 @@ export function RemindersView({
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
       {/* Automated Twice-Daily WhatsApp Bot Configuration */}
       <div className="lg:col-span-5 space-y-8">
-        <section className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs">
-          <div className="px-6 py-4 border-b border-[#E7DEC9] flex items-start justify-between gap-3">
+        <section className="fm-card overflow-hidden">
+          <div className="px-6 py-4 fm-card-header flex items-start justify-between gap-3">
             <div>
               <h1 className="text-base font-semibold text-stone-900">
-                Automated WhatsApp Cooking Bot
+                Daily Cook Reminders
               </h1>
               <p className="text-xs text-stone-500">
-                Sends today&apos;s cook a direct cooking-day reminder twice daily
+                Morning &amp; afternoon alerts for today&apos;s cook
               </p>
             </div>
-            <Bot className="w-4 h-4 text-[#1B4D3E] shrink-0 mt-0.5" aria-hidden="true" />
+            <span className="fm-icon-badge">
+              <MessageSquare className="w-4 h-4" aria-hidden="true" />
+            </span>
           </div>
 
           <form onSubmit={handleSaveConfig} className="p-6 space-y-5">
             {/* Delivery readiness notice */}
-            <div className="px-3.5 py-3 rounded-xl bg-[#F5EFE1] border border-[#E7DEC9] space-y-1 text-xs">
+            <div className="px-3.5 py-3 rounded-xl bg-[#F7F2E7] border border-[#E6DCC6] space-y-1 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-stone-900">
-                  {botStatus?.liveCloudApiConfigured
-                    ? 'WhatsApp Cloud API: Active'
-                    : 'Auto-Scheduler Active (Queue Mode)'}
+                  1-Tap WhatsApp Reminders
                 </span>
                 <span className="font-mono tabular-nums text-stone-600">
                   {state.flatmates.filter((f) => f.phone.replace(/[^\d]/g, '').length >= 8).length}/
@@ -253,9 +257,7 @@ export function RemindersView({
                 </span>
               </div>
               <p className="text-stone-600 leading-relaxed">
-                {botStatus?.liveCloudApiConfigured
-                  ? 'Server bot will send live WhatsApp messages directly to today’s cook at your scheduled morning and afternoon times.'
-                  : 'Scheduler runs automatically at your configured morning and afternoon times. Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID in your server .env file to send live WhatsApp Cloud API messages.'}
+                Tap WhatsApp on any reminder to open that cook&apos;s chat with the message ready to send.
               </p>
             </div>
 
@@ -270,10 +272,10 @@ export function RemindersView({
               />
               <div>
                 <span className="block text-sm font-medium text-stone-900">
-                  Enable automatic daily bot reminders
+                  Enable daily reminders
                 </span>
                 <span className="block text-xs text-stone-500">
-                  Server checks the rota and dispatches direct cooking-day alerts automatically
+                  Prepare morning &amp; afternoon cook alerts
                 </span>
               </div>
             </label>
@@ -391,10 +393,10 @@ export function RemindersView({
               />
               <div>
                 <span className="block text-sm font-medium text-stone-900">
-                  Include tomorrow&apos;s cook in group summary
+                  Mention tomorrow&apos;s cook
                 </span>
                 <span className="block text-xs text-stone-500">
-                  Gives the next person 24 hours heads-up for prep or groceries
+                  Gives the next person a day&apos;s heads-up
                 </span>
               </div>
             </label>
@@ -403,30 +405,30 @@ export function RemindersView({
               {isAdmin ? (
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1B4D3E] text-white text-sm font-medium hover:bg-[#143B2F] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl fm-btn-primary text-sm font-semibold cursor-pointer"
                 >
                   {savedConfig ? (
                     <>
                       <Check className="w-4 h-4" aria-hidden="true" />
-                      <span>Schedule saved</span>
+                      <span>Saved!</span>
                     </>
                   ) : (
-                    <span>Save Schedule</span>
+                    <span>Save Times</span>
                   )}
                 </button>
               ) : (
-                <span className="px-3 py-1.5 rounded-lg bg-[#F5EFE1] border border-[#E7DEC9] text-xs font-medium text-stone-600">
-                  Schedule managed by Flat Admin
+                <span className="px-3 py-1.5 rounded-xl bg-[#F7F2E7] border border-[#E6DCC6] text-xs font-medium text-stone-600">
+                  Admin manages schedule
                 </span>
               )}
 
               <button
                 type="button"
                 onClick={handleTriggerBrowserNotification}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-800 text-xs font-medium hover:bg-[#F5EFE1] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl fm-btn-secondary text-xs font-medium cursor-pointer"
               >
                 <Bell className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Send Browser Test</span>
+                <span>Test Alert</span>
               </button>
             </div>
 
@@ -442,33 +444,70 @@ export function RemindersView({
         </section>
 
         {/* Direct Bot Message Previews for Today's Cook */}
-        <section className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs">
-          <div className="px-6 py-4 border-b border-[#E7DEC9]">
+        <section className="fm-card overflow-hidden">
+          <div className="px-6 py-4 fm-card-header">
             <h2 className="text-base font-semibold text-stone-900">
-              Today&apos;s Bot Messages ({todayCookName})
+              Today&apos;s Messages ({todayCookName})
             </h2>
             <p className="text-xs text-stone-500">
-              Sent automatically to {todayEntry?.cook?.phone || 'cook phone'}
+              Ready to send to {todayEntry?.cook?.phone || 'today’s cook'}
             </p>
           </div>
 
           <div className="divide-y divide-[#E7DEC9]">
             <div className="p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-stone-800">
-                  1st Dispatch · Morning ({morningLabel})
+                  Morning · {morningLabel}
                 </span>
-                <button
-                  type="button"
-                  disabled={sendingSlot !== null}
-                  onClick={() => handleRunBotSlotNow('morning')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1B4D3E] text-white text-xs font-medium hover:bg-[#143B2F] disabled:opacity-50 cursor-pointer"
-                >
-                  <Send className="w-3 h-3" aria-hidden="true" />
-                  <span>
-                    {sendingSlot === 'morning' ? 'Sending...' : 'Run Morning Bot Now'}
-                  </span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleCopyForCook('today-morning', morningPreview);
+                      logWhatsAppSend({
+                        date: todayIso,
+                        cookName: todayCookName,
+                        phone: todayEntry?.cook?.phone,
+                        slot: 'morning',
+                        message: morningPreview,
+                        detail: 'Copied morning alert',
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg fm-btn-secondary text-xs font-medium cursor-pointer"
+                  >
+                    {copiedId === 'today-morning' ? (
+                      <>
+                        <Check className="w-3 h-3 text-[#1B4D3E]" aria-hidden="true" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" aria-hidden="true" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                  <a
+                    href={morningWhatsAppUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() =>
+                      logWhatsAppSend({
+                        date: todayIso,
+                        cookName: todayCookName,
+                        phone: todayEntry?.cook?.phone,
+                        slot: 'morning',
+                        message: morningPreview,
+                        detail: 'Opened in WhatsApp',
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg fm-btn-primary text-xs font-semibold"
+                  >
+                    <span>WhatsApp</span>
+                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                  </a>
+                </div>
               </div>
               <pre className="p-3 rounded-xl bg-[#F5EFE1] border border-[#E7DEC9] text-xs font-mono text-stone-800 whitespace-pre-wrap leading-relaxed">
                 {morningPreview}
@@ -476,39 +515,137 @@ export function RemindersView({
             </div>
 
             <div className="p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-stone-800">
-                  2nd Dispatch · Afternoon ({afternoonLabel})
+                  Afternoon · {afternoonLabel}
                 </span>
-                <button
-                  type="button"
-                  disabled={sendingSlot !== null}
-                  onClick={() => handleRunBotSlotNow('afternoon')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-800 text-xs font-medium hover:bg-[#F5EFE1] disabled:opacity-50 cursor-pointer"
-                >
-                  <Send className="w-3 h-3" aria-hidden="true" />
-                  <span>
-                    {sendingSlot === 'afternoon' ? 'Sending...' : 'Run Afternoon Bot Now'}
-                  </span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleCopyForCook('today-afternoon', afternoonPreview);
+                      logWhatsAppSend({
+                        date: todayIso,
+                        cookName: todayCookName,
+                        phone: todayEntry?.cook?.phone,
+                        slot: 'afternoon',
+                        message: afternoonPreview,
+                        detail: 'Copied afternoon alert',
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg fm-btn-secondary text-xs font-medium cursor-pointer"
+                  >
+                    {copiedId === 'today-afternoon' ? (
+                      <>
+                        <Check className="w-3 h-3 text-[#1B4D3E]" aria-hidden="true" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" aria-hidden="true" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                  <a
+                    href={afternoonWhatsAppUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() =>
+                      logWhatsAppSend({
+                        date: todayIso,
+                        cookName: todayCookName,
+                        phone: todayEntry?.cook?.phone,
+                        slot: 'afternoon',
+                        message: afternoonPreview,
+                        detail: 'Opened in WhatsApp',
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg fm-btn-primary text-xs font-semibold"
+                  >
+                    <span>WhatsApp</span>
+                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                  </a>
+                </div>
               </div>
               <pre className="p-3 rounded-xl bg-[#F5EFE1] border border-[#E7DEC9] text-xs font-mono text-stone-800 whitespace-pre-wrap leading-relaxed">
                 {afternoonPreview}
               </pre>
             </div>
+
+            {tomorrowEntry ? (
+              <div className="p-5 space-y-3 bg-[#FBF7EC]/60">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-stone-800">
+                    Next Cook Heads-Up · {tomorrowCookName} (Tomorrow)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleCopyForCook('tomorrow-headsup', tomorrowPreview);
+                        logWhatsAppSend({
+                          date: tomorrowEntry.date,
+                          cookName: tomorrowCookName,
+                          phone: tomorrowEntry.cook?.phone,
+                          slot: 'manual',
+                          message: tomorrowPreview,
+                          detail: "Copied tomorrow's heads-up",
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg fm-btn-secondary text-xs font-medium cursor-pointer"
+                    >
+                      {copiedId === 'tomorrow-headsup' ? (
+                        <>
+                          <Check className="w-3 h-3 text-[#1B4D3E]" aria-hidden="true" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" aria-hidden="true" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                    <a
+                      href={tomorrowWhatsAppUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() =>
+                        logWhatsAppSend({
+                          date: tomorrowEntry.date,
+                          cookName: tomorrowCookName,
+                          phone: tomorrowEntry.cook?.phone,
+                          slot: 'manual',
+                          message: tomorrowPreview,
+                          detail: "Sent tomorrow's heads-up on WhatsApp",
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg fm-btn-primary text-xs font-semibold"
+                    >
+                      <span>WhatsApp</span>
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    </a>
+                  </div>
+                </div>
+                <pre className="p-3 rounded-xl bg-[#F5EFE1] border border-[#E7DEC9] text-xs font-mono text-stone-800 whitespace-pre-wrap leading-relaxed">
+                  {tomorrowPreview}
+                </pre>
+              </div>
+            ) : null}
           </div>
         </section>
       </div>
 
       {/* Upcoming Cook Alerts + Bot Dispatch Activity */}
       <div className="lg:col-span-7 space-y-8">
-        <section className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs">
-          <div className="px-6 py-4 border-b border-[#E7DEC9]">
+        <section className="fm-card overflow-hidden">
+          <div className="px-6 py-4 fm-card-header">
             <h2 className="text-base font-semibold text-stone-900">
-              Upcoming Cook Notifications (Next 5 Days)
+              Next 5 Days · Cook Alerts
             </h2>
             <p className="text-xs text-stone-500">
-              Each cook automatically receives a morning and afternoon reminder on their cooking day
+              Send a ready-made reminder to any upcoming cook in one tap
             </p>
           </div>
 
@@ -594,24 +731,23 @@ export function RemindersView({
           </ul>
         </section>
 
-        {/* Bot Dispatch Activity Log */}
-        <section className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs">
-          <div className="px-6 py-4 border-b border-[#E7DEC9] flex items-center justify-between">
+        {/* Recent Reminder Activity */}
+        <section className="fm-card overflow-hidden">
+          <div className="px-6 py-4 fm-card-header flex items-center justify-between">
             <div>
               <h2 className="text-base font-semibold text-stone-900">
-                Bot Dispatch Activity
+                Recent Sent Reminders
               </h2>
               <p className="text-xs text-stone-500">
-                Automated 9:00 AM &amp; 4:00 PM WhatsApp reminders and manual triggers
+                WhatsApp alerts &amp; test notifications sent by your flat
               </p>
             </div>
-            <Bot className="w-4 h-4 text-stone-400" aria-hidden="true" />
+            <Bell className="w-4 h-4 text-stone-400" aria-hidden="true" />
           </div>
 
           {state.reminderLogs.length === 0 ? (
             <div className="p-6 text-xs text-stone-500">
-              No reminders dispatched yet. Click &ldquo;Run Morning Bot Now&rdquo; or
-              wait for the next scheduled 9:00 AM / 4:00 PM slot.
+              No reminders sent yet. Tap WhatsApp or Copy on any message above.
             </div>
           ) : (
             <ul className="divide-y divide-[#E7DEC9]">

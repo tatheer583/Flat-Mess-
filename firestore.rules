@@ -51,15 +51,8 @@ service cloud.firestore {
     }
 
     function isFlatAdmin(flatId) {
-      return isSignedIn()
-        && (
-          isFlatOwner(flatId)
-          || (
-            exists(memberDoc(flatId, request.auth.uid))
-            && get(memberDoc(flatId, request.auth.uid)).data.status == 'active'
-            && get(memberDoc(flatId, request.auth.uid)).data.role == 'admin'
-          )
-        );
+      // Strictly single-admin model: only the single flat owner holds Admin privileges.
+      return isFlatOwner(flatId);
     }
 
     function isValidUserProfile(data) {
@@ -109,6 +102,7 @@ service cloud.firestore {
           'cookOverrides',
           'mealAttendance',
           'reminderConfig',
+          'schemaVersion',
           'createdAt',
           'updatedAt'
         ])
@@ -137,6 +131,7 @@ service cloud.firestore {
         && (!('cookOverrides' in data) || data.cookOverrides is map)
         && (!('mealAttendance' in data) || data.mealAttendance is map)
         && (!('reminderConfig' in data) || data.reminderConfig is map)
+        && (!('schemaVersion' in data) || (data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 100))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -164,7 +159,9 @@ service cloud.firestore {
           'status',
           'inviteCode',
           'joinedAt',
-          'updatedAt'
+          'updatedAt',
+          'lastSeenAt',
+          'lastDevice'
         ])
         && data.uid is string
         && data.uid.size() >= 1
@@ -180,7 +177,9 @@ service cloud.firestore {
         && data.status in ['active', 'revoked']
         && (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.size() <= 32))
         && data.joinedAt is timestamp
-        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+        && (!('updatedAt' in data) || data.updatedAt is timestamp)
+        && (!('lastSeenAt' in data) || data.lastSeenAt is timestamp)
+        && (!('lastDevice' in data) || (data.lastDevice is string && data.lastDevice.size() <= 80));
     }
 
     function isValidExpenseRecord(data) {
@@ -199,6 +198,8 @@ service cloud.firestore {
           'ownerUid',
           'createdByUid',
           'createdByName',
+          'updatedAt',
+          'updatedByName',
           'date',
           'amount',
           'paidById',
@@ -208,6 +209,8 @@ service cloud.firestore {
           'createdAt'
         ])
         && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128))
+        && (!('updatedAt' in data) || data.updatedAt is timestamp)
+        && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 100))
         && data.createdByUid is string
         && data.createdByUid.size() >= 1
         && data.createdByUid.size() <= 128
@@ -356,6 +359,90 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidActivityLog(data) {
+      return data.keys().hasAll([
+          'action',
+          'summary',
+          'actorUid',
+          'actorName',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'action',
+          'summary',
+          'detail',
+          'actorUid',
+          'actorName',
+          'actorUsername',
+          'device',
+          'createdAt'
+        ])
+        && data.action in [
+          'login',
+          'tab_click',
+          'expense_add',
+          'expense_edit',
+          'expense_delete',
+          'settlement_paid',
+          'settlement_delete',
+          'grocery_action',
+          'attendance_toggle',
+          'cook_swap',
+          'reminder_action',
+          'assistant_query',
+          'export_action',
+          'budget_update',
+          'settings_update',
+          'member_access',
+          'backup_merge'
+        ]
+        && data.summary is string
+        && data.summary.size() >= 1
+        && data.summary.size() <= 180
+        && (!('detail' in data) || (data.detail is string && data.detail.size() <= 240))
+        && data.actorUid is string
+        && data.actorUid.size() >= 1
+        && data.actorUid.size() <= 128
+        && data.actorName is string
+        && data.actorName.size() >= 1
+        && data.actorName.size() <= 100
+        && (!('actorUsername' in data) || (data.actorUsername is string && data.actorUsername.size() <= 64))
+        && (!('device' in data) || (data.device is string && data.device.size() <= 80))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMemberAnalytics(data) {
+      return data.keys().hasAll(['uid', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'username',
+          'loginCount',
+          'totalClicks',
+          'totalActions',
+          'tabClicks',
+          'lastTab',
+          'lastAction',
+          'lastDevice',
+          'lastSeenAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100))
+        && (!('username' in data) || (data.username is string && data.username.size() <= 64))
+        && (!('loginCount' in data) || (data.loginCount is number && data.loginCount >= 0 && data.loginCount <= 1000000))
+        && (!('totalClicks' in data) || (data.totalClicks is number && data.totalClicks >= 0 && data.totalClicks <= 10000000))
+        && (!('totalActions' in data) || (data.totalActions is number && data.totalActions >= 0 && data.totalActions <= 10000000))
+        && (!('tabClicks' in data) || data.tabClicks is map)
+        && (!('lastTab' in data) || (data.lastTab is string && data.lastTab.size() <= 32))
+        && (!('lastAction' in data) || (data.lastAction is string && data.lastAction.size() <= 180))
+        && (!('lastDevice' in data) || (data.lastDevice is string && data.lastDevice.size() <= 80))
+        && (!('lastSeenAt' in data) || data.lastSeenAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
     // Isolated private user profile (PII protected)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -416,6 +503,7 @@ service cloud.firestore {
               'cookOverrides',
               'mealAttendance',
               'reminderConfig',
+              'schemaVersion',
               'updatedAt'
             ])
           )
@@ -460,6 +548,7 @@ service cloud.firestore {
             || (
               isFlatAdmin(flatId)
               && memberUid != get(flatDoc(flatId)).data.ownerUid
+              && incoming().role == 'member'
             )
             || (
               memberUid == request.auth.uid
@@ -481,11 +570,10 @@ service cloud.firestore {
             (
               isFlatAdmin(flatId)
               && (
-                memberUid != get(flatDoc(flatId)).data.ownerUid
-                || (incoming().role == 'admin' && incoming().status == 'active')
+                (memberUid == get(flatDoc(flatId)).data.ownerUid && incoming().role == 'admin' && incoming().status == 'active')
+                || (memberUid != get(flatDoc(flatId)).data.ownerUid && incoming().role == 'member')
               )
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'role',
                 'status',
                 'flatmateId',
                 'displayName',
@@ -504,8 +592,11 @@ service cloud.firestore {
                 'flatmateId',
                 'displayName',
                 'inviteCode',
+                'lastSeenAt',
+                'lastDevice',
                 'updatedAt'
               ])
+              && (!('lastSeenAt' in incoming().diff(existing()).affectedKeys()) || incoming().lastSeenAt == request.time)
               && (!('inviteCode' in incoming().diff(existing()).affectedKeys()) || !('inviteCode' in incoming()))
             )
           );
@@ -537,8 +628,11 @@ service cloud.firestore {
             'paidById',
             'description',
             'category',
-            'splitBetweenIds'
-          ]);
+            'splitBetweenIds',
+            'updatedAt',
+            'updatedByName'
+          ])
+          && (!('updatedAt' in incoming().diff(existing()).affectedKeys()) || incoming().updatedAt == request.time);
         allow delete: if isFlatMember(flatId)
           && isValidId(flatId)
           && isValidId(expenseId)
@@ -607,6 +701,31 @@ service cloud.firestore {
           && isValidId(flatId)
           && isValidId(messageId)
           && (isFlatAdmin(flatId) || existing().createdByUid == request.auth.uid);
+      }
+
+      // Append-only real access & price/activity tracker (tamper-proof audit log)
+      match /activityLogs/{logId} {
+        allow get, list: if isFlatMember(flatId) && isValidId(flatId);
+        allow create: if isFlatMember(flatId)
+          && isValidId(flatId)
+          && isValidId(logId)
+          && isValidActivityLog(incoming())
+          && incoming().actorUid == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Per-member cumulative usage & tab-click analytics (each member updates only their own doc)
+      match /analytics/{memberUid} {
+        allow get, list: if isFlatMember(flatId) && isValidId(flatId);
+        allow create, update: if isFlatMember(flatId)
+          && isValidId(flatId)
+          && isValidId(memberUid)
+          && request.auth.uid == memberUid
+          && isValidMemberAnalytics(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
       }
     }
   }

@@ -141,7 +141,7 @@ export function createSampleExpenses(todayIso: string): Expense[] {
 export function createInitialMessState(referenceDate: string = getTodayIso()): MessState {
   const startAnchor = addDaysIso(referenceDate, -2);
   return {
-    flatName: 'Flat 4B Mess',
+    flatName: 'Ghareeb Khana Mess',
     currency: 'Rs.',
     monthlyBudgetLimit: 15000,
     flatmates: DEFAULT_FLATMATES.map((f) => ({ ...f })),
@@ -158,7 +158,7 @@ export function createInitialMessState(referenceDate: string = getTodayIso()): M
       timezone: 'Asia/Karachi',
       includeTomorrow: true,
       autoBrowserNotify: false,
-      groupName: 'Flat 4B Kitchen & Mess',
+      groupName: 'Ghareeb Khana Kitchen & Mess',
     },
     reminderLogs: [
       {

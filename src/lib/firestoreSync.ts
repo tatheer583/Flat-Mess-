@@ -12,6 +12,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   onSnapshot,
   serverTimestamp,
   setDoc,
@@ -40,7 +41,10 @@ import {
   normalizeInviteCode,
   validatePasswordStrength,
 } from './groupAuth';
+import { computeNonDestructiveMergeDiff } from './backup';
 import type {
+  ActivityAction,
+  ActivityLogEntry,
   ChatMessageItem,
   DayMenu,
   Expense,
@@ -51,12 +55,42 @@ import type {
   GroupMember,
   GroupRole,
   MealAttendanceMap,
+  MemberAnalyticsRecord,
   MemberStatus,
   MessState,
   PaymentMethod,
   ReminderConfig,
   SettlementPayment,
+  TrackedTabKey,
 } from './types';
+
+export const CURRENT_FLAT_SCHEMA_VERSION = 2;
+
+export function getShortDeviceLabel(): string {
+  if (typeof navigator === 'undefined') return 'Web';
+  const ua = navigator.userAgent || '';
+  const os = /Android/i.test(ua)
+    ? 'Android'
+    : /iPhone|iPad|iPod/i.test(ua)
+      ? 'iPhone/iOS'
+      : /Windows/i.test(ua)
+        ? 'Windows'
+        : /Mac OS X/i.test(ua)
+          ? 'Mac'
+          : /Linux/i.test(ua)
+            ? 'Linux'
+            : 'Device';
+  const browser = /Edg\//i.test(ua)
+    ? 'Edge'
+    : /Chrome\//i.test(ua)
+      ? 'Chrome'
+      : /Safari\//i.test(ua) && !/Chrome\//i.test(ua)
+        ? 'Safari'
+        : /Firefox\//i.test(ua)
+          ? 'Firefox'
+          : 'Browser';
+  return `${os} · ${browser}`.slice(0, 80);
+}
 
 export type WorkspaceSyncStatus = 'live' | 'syncing' | 'offline';
 
@@ -205,6 +239,13 @@ function mapMemberSnap(uid: string, data: Record<string, unknown>): GroupMember 
     role: data.role === 'admin' ? 'admin' : 'member',
     status: data.status === 'revoked' ? 'revoked' : 'active',
     joinedAt: timestampToIso(data.joinedAt, new Date().toISOString()),
+    lastSeenAt: data.lastSeenAt
+      ? timestampToIso(data.lastSeenAt, '')
+      : undefined,
+    lastDevice:
+      typeof data.lastDevice === 'string' && data.lastDevice.trim()
+        ? data.lastDevice.trim()
+        : undefined,
   };
 }
 
@@ -443,6 +484,7 @@ export async function createFlatGroupInFirestore(params: {
         ...params.seedState.reminderConfig,
         groupName: `${cleanFlatName} Kitchen`,
       },
+      schemaVersion: CURRENT_FLAT_SCHEMA_VERSION,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -515,7 +557,7 @@ export async function joinFlatGroupInFirestore(params: {
 }): Promise<{ flatId: string }> {
   const flatId = normalizeFlatId(params.rawFlatId);
   if (!isValidFlatGroupId(flatId)) {
-    throw new Error('Enter a valid Flat Group ID (e.g. flat-4b-mess).');
+    throw new Error('Enter a valid Flat Group ID (e.g. ghareeb-khana-mess).');
   }
   const inviteCode = normalizeInviteCode(params.rawInviteCode);
   if (inviteCode.length < 6) {
@@ -614,6 +656,8 @@ export function subscribeFlatWorkspace(params: {
   onGroceriesUpdate: (items: GroceryItem[]) => void;
   onMembersUpdate: (members: GroupMember[]) => void;
   onChatUpdate: (messages: ChatMessageItem[]) => void;
+  onActivityLogsUpdate?: (logs: ActivityLogEntry[]) => void;
+  onAnalyticsUpdate?: (records: MemberAnalyticsRecord[]) => void;
   onSyncStatusChange?: (status: WorkspaceSyncStatus) => void;
   onError?: (err: Error) => void;
 }): () => void {
@@ -626,6 +670,8 @@ export function subscribeFlatWorkspace(params: {
     onGroceriesUpdate,
     onMembersUpdate,
     onChatUpdate,
+    onActivityLogsUpdate,
+    onAnalyticsUpdate,
     onSyncStatusChange,
     onError,
   } = params;
@@ -636,6 +682,8 @@ export function subscribeFlatWorkspace(params: {
   const groceriesPath = `flats/${flatId}/groceries`;
   const membersPath = `flats/${flatId}/members`;
   const chatPath = `flats/${flatId}/chatMessages`;
+  const activityLogsPath = `flats/${flatId}/activityLogs`;
+  const analyticsPath = `flats/${flatId}/analytics`;
 
   const reportListenerError = (
     error: unknown,
@@ -750,6 +798,9 @@ export function subscribeFlatWorkspace(params: {
                 : undefined,
           createdByName:
             typeof d.createdByName === 'string' ? d.createdByName : undefined,
+          updatedAt: d.updatedAt ? timestampToIso(d.updatedAt, '') : undefined,
+          updatedByName:
+            typeof d.updatedByName === 'string' ? d.updatedByName : undefined,
         };
       });
       items.sort(
@@ -782,6 +833,9 @@ export function subscribeFlatWorkspace(params: {
             typeof d.createdByUid === 'string' ? d.createdByUid : undefined,
           createdByName:
             typeof d.createdByName === 'string' ? d.createdByName : undefined,
+          updatedAt: d.updatedAt ? timestampToIso(d.updatedAt, '') : undefined,
+          updatedByName:
+            typeof d.updatedByName === 'string' ? d.updatedByName : undefined,
         };
       });
       items.sort(
@@ -859,6 +913,9 @@ export function subscribeFlatWorkspace(params: {
             typeof d.createdByUid === 'string' ? d.createdByUid : undefined,
           createdByName:
             typeof d.createdByName === 'string' ? d.createdByName : undefined,
+          updatedAt: d.updatedAt ? timestampToIso(d.updatedAt, '') : undefined,
+          updatedByName:
+            typeof d.updatedByName === 'string' ? d.updatedByName : undefined,
         };
       });
       msgs.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -869,6 +926,105 @@ export function subscribeFlatWorkspace(params: {
     },
   );
 
+  const unsubActivityLogs = onActivityLogsUpdate
+    ? onSnapshot(
+        collection(db, activityLogsPath),
+        (snapshot) => {
+          const logs: ActivityLogEntry[] = snapshot.docs.map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              id: docSnap.id,
+              action: (d.action as ActivityAction) || 'settings_update',
+              summary: String(d.summary ?? ''),
+              detail:
+                typeof d.detail === 'string' && d.detail ? d.detail : undefined,
+              actorUid: String(d.actorUid ?? ''),
+              actorName: String(d.actorName ?? 'Member'),
+              actorUsername:
+                typeof d.actorUsername === 'string' && d.actorUsername
+                  ? d.actorUsername
+                  : undefined,
+              device:
+                typeof d.device === 'string' && d.device ? d.device : undefined,
+              createdAt: timestampToIso(
+                d.createdAt,
+                new Date().toISOString(),
+              ),
+            };
+          });
+          logs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          onActivityLogsUpdate(logs.slice(0, 200));
+        },
+        () => {
+          // Graceful fallback if rules for activityLogs haven't been published yet
+        },
+      )
+    : () => {};
+
+  const unsubAnalytics = onAnalyticsUpdate
+    ? onSnapshot(
+        collection(db, analyticsPath),
+        (snapshot) => {
+          const records: MemberAnalyticsRecord[] = snapshot.docs.map((docSnap) => {
+            const d = docSnap.data();
+            const rawTabs =
+              d.tabClicks && typeof d.tabClicks === 'object'
+                ? (d.tabClicks as Record<string, unknown>)
+                : {};
+            const tabClicks: Partial<Record<TrackedTabKey, number>> = {};
+            for (const key of [
+              'today',
+              'expenses',
+              'menu',
+              'month',
+              'reminders',
+              'group',
+              'admin',
+            ] as TrackedTabKey[]) {
+              if (typeof rawTabs[key] === 'number' && Number.isFinite(rawTabs[key])) {
+                tabClicks[key] = Math.max(0, Math.floor(rawTabs[key] as number));
+              }
+            }
+            return {
+              uid: typeof d.uid === 'string' ? d.uid : docSnap.id,
+              displayName:
+                typeof d.displayName === 'string' ? d.displayName : 'Member',
+              username:
+                typeof d.username === 'string' && d.username
+                  ? d.username
+                  : undefined,
+              loginCount:
+                typeof d.loginCount === 'number' && Number.isFinite(d.loginCount)
+                  ? Math.max(0, Math.floor(d.loginCount))
+                  : 0,
+              totalClicks:
+                typeof d.totalClicks === 'number' && Number.isFinite(d.totalClicks)
+                  ? Math.max(0, Math.floor(d.totalClicks))
+                  : 0,
+              totalActions:
+                typeof d.totalActions === 'number' && Number.isFinite(d.totalActions)
+                  ? Math.max(0, Math.floor(d.totalActions))
+                  : 0,
+              tabClicks,
+              lastTab: typeof d.lastTab === 'string' ? d.lastTab : undefined,
+              lastAction:
+                typeof d.lastAction === 'string' ? d.lastAction : undefined,
+              lastDevice:
+                typeof d.lastDevice === 'string' ? d.lastDevice : undefined,
+              lastSeenAt: d.lastSeenAt
+                ? timestampToIso(d.lastSeenAt, '')
+                : undefined,
+              updatedAt: d.updatedAt ? timestampToIso(d.updatedAt, '') : undefined,
+            };
+          });
+          onAnalyticsUpdate(records);
+        },
+        () => {
+          // Graceful fallback if analytics rules haven't been published yet
+        },
+      )
+    : () => {};
+
   return () => {
     unsubFlat();
     unsubExpenses();
@@ -876,6 +1032,8 @@ export function subscribeFlatWorkspace(params: {
     unsubGroceries();
     unsubMembers();
     unsubChat();
+    unsubActivityLogs();
+    unsubAnalytics();
   };
 }
 
@@ -1068,20 +1226,245 @@ export async function updateExpenseInFirestore(
   flatId: string,
   expenseId: string,
   payload: Omit<Expense, 'id' | 'createdAt'>,
+  updatedByName?: string,
 ): Promise<void> {
   const path = `flats/${flatId}/expenses/${expenseId}`;
+  const patch: Record<string, unknown> = {
+    date: payload.date,
+    amount: payload.amount,
+    paidById: payload.paidById,
+    description: payload.description.trim().slice(0, 200),
+    category: payload.category,
+    splitBetweenIds: payload.splitBetweenIds.slice(0, 8),
+  };
+  if (updatedByName && updatedByName.trim()) {
+    patch.updatedByName = updatedByName.trim().slice(0, 100);
+    patch.updatedAt = serverTimestamp();
+  }
   try {
-    await updateDoc(doc(db, 'flats', flatId, 'expenses', expenseId), {
-      date: payload.date,
-      amount: payload.amount,
-      paidById: payload.paidById,
-      description: payload.description.trim().slice(0, 200),
-      category: payload.category,
-      splitBetweenIds: payload.splitBetweenIds.slice(0, 8),
-    });
+    await updateDoc(doc(db, 'flats', flatId, 'expenses', expenseId), patch);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export async function touchMemberPresenceInFirestore(
+  flatId: string,
+  memberUid: string,
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'flats', flatId, 'members', memberUid), {
+      lastSeenAt: serverTimestamp(),
+      lastDevice: getShortDeviceLabel(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking presence update (safe before rules update or while offline)
+  }
+}
+
+export async function trackMemberLoginInFirestore(
+  flatId: string,
+  actor: { uid: string; displayName: string; username?: string },
+): Promise<void> {
+  if (!actor.uid) return;
+  const payload: Record<string, unknown> = {
+    uid: actor.uid,
+    displayName: actor.displayName.trim().slice(0, 100) || 'Flatmate',
+    loginCount: increment(1),
+    totalClicks: increment(1),
+    tabClicks: { today: increment(1) },
+    lastTab: 'today',
+    lastAction: 'Signed in',
+    lastDevice: getShortDeviceLabel(),
+    lastSeenAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (actor.username && actor.username.trim()) {
+    payload.username = actor.username.trim().slice(0, 64);
+  }
+  try {
+    await setDoc(doc(db, 'flats', flatId, 'analytics', actor.uid), payload, {
+      merge: true,
+    });
+  } catch {
+    // Non-blocking analytics write
+  }
+}
+
+export async function trackMemberTabClickInFirestore(
+  flatId: string,
+  actor: { uid: string; displayName: string; username?: string },
+  tab: TrackedTabKey,
+): Promise<void> {
+  if (!actor.uid) return;
+  const payload: Record<string, unknown> = {
+    uid: actor.uid,
+    displayName: actor.displayName.trim().slice(0, 100) || 'Flatmate',
+    totalClicks: increment(1),
+    tabClicks: { [tab]: increment(1) },
+    lastTab: tab,
+    lastDevice: getShortDeviceLabel(),
+    lastSeenAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (actor.username && actor.username.trim()) {
+    payload.username = actor.username.trim().slice(0, 64);
+  }
+  try {
+    await setDoc(doc(db, 'flats', flatId, 'analytics', actor.uid), payload, {
+      merge: true,
+    });
+  } catch {
+    // Non-blocking analytics write
+  }
+}
+
+export async function recordActivityLogInFirestore(
+  flatId: string,
+  actor: { uid: string; displayName: string; username?: string },
+  entry: {
+    action: ActivityAction;
+    summary: string;
+    detail?: string;
+  },
+): Promise<void> {
+  const cleanSummary = entry.summary.trim().slice(0, 180);
+  if (!cleanSummary || !actor.uid) return;
+  const device = getShortDeviceLabel();
+  const cleanActorName = actor.displayName.trim().slice(0, 100) || 'Flatmate';
+  const payload: Record<string, unknown> = {
+    action: entry.action,
+    summary: cleanSummary,
+    actorUid: actor.uid,
+    actorName: cleanActorName,
+    device,
+    createdAt: serverTimestamp(),
+  };
+  if (actor.username && actor.username.trim()) {
+    payload.actorUsername = actor.username.trim().slice(0, 64);
+  }
+  if (entry.detail && entry.detail.trim()) {
+    payload.detail = entry.detail.trim().slice(0, 240);
+  }
+  try {
+    await addDoc(collection(db, `flats/${flatId}/activityLogs`), payload);
+  } catch {
+    // Non-blocking audit write so primary user actions never fail if offline or pre-deploy
+  }
+
+  // Also atomically increment cumulative action counter + lastAction for real actions
+  if (entry.action !== 'login' && entry.action !== 'tab_click') {
+    const analyticsPatch: Record<string, unknown> = {
+      uid: actor.uid,
+      displayName: cleanActorName,
+      totalActions: increment(1),
+      lastAction: cleanSummary,
+      lastDevice: device,
+      lastSeenAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (actor.username && actor.username.trim()) {
+      analyticsPatch.username = actor.username.trim().slice(0, 64);
+    }
+    try {
+      await setDoc(
+        doc(db, 'flats', flatId, 'analytics', actor.uid),
+        analyticsPatch,
+        { merge: true },
+      );
+    } catch {
+      // Non-blocking analytics increment
+    }
+  }
+}
+
+/**
+ * Non-destructive additive backup merge:
+ * Preserves ALL existing cloud expenses, settlements, and settings while adding
+ * only records from the backup that do not already exist in Firestore.
+ */
+export async function mergeWorkspaceBackupInFirestore(params: {
+  flatId: string;
+  actor: { uid: string; displayName: string };
+  existingExpenses: Expense[];
+  existingSettlements: SettlementPayment[];
+  incoming: MessState;
+}): Promise<{
+  addedExpenses: number;
+  skippedExpenses: number;
+  addedSettlements: number;
+  skippedSettlements: number;
+}> {
+  const { flatId, actor, existingExpenses, existingSettlements, incoming } = params;
+  const expensesPath = `flats/${flatId}/expenses`;
+  const settlementsPath = `flats/${flatId}/settlements`;
+  const cleanActorName = actor.displayName.trim().slice(0, 100) || 'Flatmate';
+
+  const diff = computeNonDestructiveMergeDiff({
+    existingExpenses,
+    existingSettlements,
+    incoming,
+  });
+
+  try {
+    for (let i = 0; i < diff.newExpenses.length; i += 450) {
+      const batch = writeBatch(db);
+      for (const exp of diff.newExpenses.slice(i, i + 450)) {
+        const cleanDesc = exp.description.trim().slice(0, 200);
+        if (cleanDesc.length < 2 || exp.amount <= 0) continue;
+        const expRef = doc(collection(db, expensesPath));
+        batch.set(expRef, {
+          ownerUid: actor.uid,
+          createdByUid: actor.uid,
+          createdByName: (exp.createdByName ?? '').trim().slice(0, 100) || cleanActorName,
+          date: exp.date,
+          amount: exp.amount,
+          paidById: exp.paidById,
+          description: cleanDesc,
+          category: exp.category,
+          splitBetweenIds: exp.splitBetweenIds.slice(0, 8),
+          createdAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    for (let i = 0; i < diff.newSettlements.length; i += 450) {
+      const batch = writeBatch(db);
+      for (const pay of diff.newSettlements.slice(i, i + 450)) {
+        if (!pay.fromId || !pay.toId || pay.fromId === pay.toId || pay.amount <= 0) {
+          continue;
+        }
+        const payRef = doc(collection(db, settlementsPath));
+        const payDoc: Record<string, unknown> = {
+          monthKey: pay.monthKey,
+          date: pay.date,
+          fromId: pay.fromId,
+          toId: pay.toId,
+          amount: pay.amount,
+          method: pay.method || 'Cash',
+          createdByUid: actor.uid,
+          createdByName: (pay.createdByName ?? '').trim().slice(0, 100) || cleanActorName,
+          createdAt: serverTimestamp(),
+        };
+        if (pay.note && pay.note.trim()) {
+          payDoc.note = pay.note.trim().slice(0, 160);
+        }
+        batch.set(payRef, payDoc);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `flats/${flatId}`);
+  }
+
+  return {
+    addedExpenses: diff.newExpenses.length,
+    skippedExpenses: diff.skippedExpenses,
+    addedSettlements: diff.newSettlements.length,
+    skippedSettlements: diff.skippedSettlements,
+  };
 }
 
 export async function deleteExpenseInFirestore(

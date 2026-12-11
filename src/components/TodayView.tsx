@@ -6,6 +6,7 @@ import {
   ChefHat,
   Copy,
   ExternalLink,
+  Plus,
   RotateCcw,
   Share2,
   ShoppingBasket,
@@ -256,19 +257,19 @@ export function TodayView({
     <div className="space-y-8">
       {/* Personalized Member Status Strip */}
       {currentMember ? (
-        <section className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs text-xs">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <section className="fm-card px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span className="font-semibold text-stone-900">
-              Assalam-o-Alaikum, {currentMember.displayName}
+              Salam, {currentMember.displayName}
             </span>
-            <span className="text-stone-400" aria-hidden="true">·</span>
+            <span className="text-stone-300" aria-hidden="true">·</span>
             {myNextTurn ? (
-              <span className="text-[#1B4D3E] font-medium">
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#1B4D3E]/10 text-[#1B4D3E] font-semibold">
                 {myNextTurn.daysAway === 0
-                  ? 'You are on cooking duty today!'
+                  ? 'Your cook turn today'
                   : myNextTurn.daysAway === 1
-                    ? 'Your cooking turn is tomorrow'
-                    : `Your next turn: ${myNextTurn.row.weekdayName} (in ${myNextTurn.daysAway} days)`}
+                    ? 'Your turn tomorrow'
+                    : `Your turn: ${myNextTurn.row.weekdayName} (in ${myNextTurn.daysAway}d)`}
               </span>
             ) : (
               <button
@@ -276,19 +277,19 @@ export function TodayView({
                 onClick={() => onGoToTab('group')}
                 className="text-amber-700 hover:underline font-medium cursor-pointer"
               >
-                Link your rota name in Group tab
+                Link your name in Group
               </button>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             {myPersonSummary ? (
               <button
                 type="button"
                 onClick={() => onGoToTab('month')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F5EFE1] border border-[#E7DEC9] text-stone-800 hover:bg-[#EFE7D4] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F7F2E7] border border-[#E6DCC6] text-stone-700 hover:bg-[#EFE7D4] transition-colors cursor-pointer"
               >
-                <span className="text-stone-500">Your balance:</span>
+                <span className="text-stone-500">Balance</span>
                 <span
                   className={`font-mono tabular-nums font-semibold ${
                     myPersonSummary.netBalance > 0.01
@@ -307,14 +308,23 @@ export function TodayView({
             <button
               type="button"
               onClick={() => onGoToTab('group')}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F5EFE1] border border-[#E7DEC9] text-stone-800 hover:bg-[#EFE7D4] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F7F2E7] border border-[#E6DCC6] text-stone-700 hover:bg-[#EFE7D4] transition-colors cursor-pointer"
             >
               <ShoppingBasket className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
               <span>
                 {pendingGroceryCount > 0
-                  ? `${pendingGroceryCount} grocery item${pendingGroceryCount === 1 ? '' : 's'} needed`
-                  : 'Grocery list clear'}
+                  ? `${pendingGroceryCount} to buy`
+                  : 'Groceries clear'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onGoToTab('expenses')}
+              className="inline-flex items-center gap-1 px-3 py-1 rounded-full fm-btn-primary text-xs font-semibold cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Add Expense</span>
             </button>
           </div>
         </section>
@@ -325,7 +335,7 @@ export function TodayView({
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-        className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs"
+        className="fm-card overflow-hidden"
       >
         <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
           {/* Left: Today's Duty, Menu & Actions */}
@@ -347,15 +357,15 @@ export function TodayView({
                 ) : null}
               </div>
 
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-stone-500">
-                  Today&apos;s cook &amp; kitchen duty
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#1B4D3E]">
+                  Today&apos;s Cook
                 </p>
                 <h1 className="text-3xl md:text-4xl font-bold tracking-tight text-stone-900">
                   {cookName}
                 </h1>
-                <p className="text-xs text-stone-600">
-                  All-in-one daily turn: cooks meals, washes plates &amp; cleans kitchen
+                <p className="text-xs text-stone-500">
+                  Cooking, dishes &amp; kitchen cleanup
                 </p>
               </div>
 
@@ -426,17 +436,17 @@ export function TodayView({
                 whileHover={{ scale: 1.015 }}
                 whileTap={{ scale: 0.98 }}
                 onClick={handleCopyGroup}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1B4D3E] text-white text-sm font-medium hover:bg-[#143B2F] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4D3E] whitespace-nowrap shrink-0 cursor-pointer min-h-[42px]"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl fm-btn-primary text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4D3E] whitespace-nowrap shrink-0 cursor-pointer min-h-[42px]"
               >
                 {copiedGroup ? (
                   <>
                     <Check className="w-4 h-4" aria-hidden="true" />
-                    <span>Copied for WhatsApp</span>
+                    <span>Copied!</span>
                   </>
                 ) : (
                   <>
                     <Copy className="w-4 h-4" aria-hidden="true" />
-                    <span>Copy for WhatsApp group</span>
+                    <span>Copy Daily Update</span>
                   </>
                 )}
               </motion.button>
@@ -445,26 +455,26 @@ export function TodayView({
                 href={groupShareUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-800 text-sm font-medium hover:bg-[#F5EFE1] transition-colors whitespace-nowrap shrink-0 min-h-[42px]"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl fm-btn-secondary text-sm font-medium whitespace-nowrap shrink-0 min-h-[42px]"
               >
                 <ExternalLink className="w-4 h-4" aria-hidden="true" />
-                <span>Open in WhatsApp</span>
+                <span>WhatsApp</span>
               </a>
 
               <button
                 type="button"
                 onClick={handleCopyCookAlert}
-                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-700 text-sm font-medium hover:bg-[#F5EFE1] hover:text-stone-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[42px]"
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl fm-btn-secondary text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer min-h-[42px]"
               >
                 {copiedCook ? (
                   <>
                     <Check className="w-4 h-4 text-[#1B4D3E]" aria-hidden="true" />
-                    <span>Alert copied</span>
+                    <span>Copied!</span>
                   </>
                 ) : (
                   <>
                     <Bell className="w-4 h-4" aria-hidden="true" />
-                    <span>Copy {cookName}&apos;s alert</span>
+                    <span>Remind {cookName}</span>
                   </>
                 )}
               </button>
@@ -508,23 +518,23 @@ export function TodayView({
                 <button
                   type="button"
                   onClick={() => todayEntry && onOpenMethod(todayEntry.dayKey, cookName)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#1B4D3E] text-white text-xs font-medium hover:bg-[#143B2F] transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl fm-btn-primary text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
                 >
                   <ChefHat className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Method</span>
+                  <span>Recipe</span>
                 </button>
 
                 {isAdmin ? (
-                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E7DEC9] bg-[#F5EFE1] text-stone-800 text-xs font-medium hover:bg-[#EFE7D4] transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl fm-btn-secondary text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]">
                     <Camera className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
-                    <span>{uploadingPhoto ? 'Uploading...' : 'Share your picture'}</span>
+                    <span>{uploadingPhoto ? 'Uploading...' : 'Photo'}</span>
                     <input
                       type="file"
                       accept="image/*"
                       disabled={uploadingPhoto}
                       onChange={handleFileSelected}
                       className="sr-only"
-                      aria-label="Upload or share your dish picture"
+                      aria-label="Upload dish picture"
                     />
                   </label>
                 ) : null}
@@ -533,10 +543,10 @@ export function TodayView({
               <button
                 type="button"
                 onClick={handleShareDishPicture}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-700 text-xs font-medium hover:bg-[#F5EFE1] transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl fm-btn-secondary text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
               >
                 <Share2 className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
-                <span>Share photo update</span>
+                <span>Share</span>
               </button>
             </div>
 
@@ -617,20 +627,22 @@ export function TodayView({
 
       {/* Today's Meal Attendance ("Who's Eating Today?") */}
       {onToggleAttendance ? (
-        <section className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl px-6 py-4 shadow-xs space-y-3">
+        <section className="fm-card px-6 py-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Users className="w-4 h-4 text-[#1B4D3E]" aria-hidden="true" />
+            <div className="flex items-center gap-2.5">
+              <span className="fm-icon-badge">
+                <Users className="w-4 h-4" aria-hidden="true" />
+              </span>
               <div>
                 <h2 className="text-sm font-semibold text-stone-900">
-                  Who&apos;s Eating Today?
+                  Eating Today?
                 </h2>
                 <p className="text-xs text-stone-500">
-                  Tap a name if someone is out/skipping so {cookName} knows exact headcount
+                  Tap a name to mark Out
                 </p>
               </div>
             </div>
-            <span className="px-2.5 py-1 rounded-full bg-[#1B4D3E]/10 text-[#1B4D3E] text-xs font-semibold font-mono tabular-nums">
+            <span className="px-3 py-1 rounded-full bg-[#1B4D3E]/10 text-[#1B4D3E] text-xs font-semibold font-mono tabular-nums">
               {eatingIdsToday.length} / {state.flatmates.length} eating
             </span>
           </div>
@@ -677,27 +689,24 @@ export function TodayView({
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.16, delay: 0.03, ease: [0.16, 1, 0.3, 1] }}
-          className="lg:col-span-8 bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs"
+          className="lg:col-span-8 fm-card overflow-hidden"
         >
-          <div className="px-6 py-4 border-b border-[#E7DEC9] flex items-center justify-between gap-4">
+          <div className="px-6 py-4 fm-card-header flex items-center justify-between gap-4">
             <div>
               <h2 className="text-base font-semibold text-stone-900">
-                7-Day Cook Rota &amp; Dish Schedule
+                7-Day Cook Schedule
               </h2>
               <p className="text-xs text-stone-500">
-                1 flatmate/day cooks, washes plates &amp; cleans kitchen across {state.flatmates.length} members starting{' '}
-                <span className="font-mono tabular-nums">
-                  {formatDisplayDate(state.rotaStartDate)}
-                </span>
+                Rotates daily across {state.flatmates.length} flatmates
               </p>
             </div>
             <button
               type="button"
               onClick={() => onGoToTab('menu')}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1B4D3E] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1B4D3E] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Utensils className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Edit order &amp; dishes</span>
+              <span>Edit menu</span>
             </button>
           </div>
 
@@ -785,15 +794,15 @@ export function TodayView({
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.16, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
-          className="lg:col-span-4 bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs"
+          className="lg:col-span-4 fm-card overflow-hidden"
         >
-          <div className="px-6 py-4 border-b border-[#E7DEC9] flex items-center justify-between gap-2">
+          <div className="px-6 py-4 fm-card-header flex items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-semibold text-stone-900">
-                Daily Group Message
+                WhatsApp Message
               </h2>
               <p className="text-xs text-stone-500">
-                Ready to paste into {state.reminderConfig.groupName}
+                Ready for {state.reminderConfig.groupName}
               </p>
             </div>
           </div>

@@ -26,7 +26,11 @@ import {
   formatCurrency,
   type SettlementTransfer,
 } from '../lib/expenses';
-import { buildWhatsAppShareUrl, formatMonthlyWhatsAppMessage } from '../lib/messages';
+import {
+  buildWhatsAppShareUrl,
+  formatMonthlyWhatsAppMessage,
+  formatSettlementReminderMessage,
+} from '../lib/messages';
 import {
   PAYMENT_METHODS,
   type GroupRole,
@@ -217,7 +221,7 @@ export function MonthSummaryView({
   return (
     <div className="space-y-8">
       {/* Month Bar & Actions */}
-      <section className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs">
+      <section className="fm-card overflow-hidden">
         <div className="px-6 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="flex items-center gap-3">
             <button
@@ -251,7 +255,7 @@ export function MonthSummaryView({
                 ))}
               </select>
               <p className="text-xs text-stone-500">
-                Monthly mess ledger &amp; simplified settlement
+                Monthly totals &amp; balances
               </p>
             </div>
 
@@ -269,17 +273,17 @@ export function MonthSummaryView({
             <button
               type="button"
               onClick={handleCopySummary}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1B4D3E] text-white text-sm font-medium hover:bg-[#143B2F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl fm-btn-primary text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
               {copiedSummary ? (
                 <>
                   <Check className="w-4 h-4" aria-hidden="true" />
-                  <span>Summary copied</span>
+                  <span>Copied!</span>
                 </>
               ) : (
                 <>
                   <Copy className="w-4 h-4" aria-hidden="true" />
-                  <span>Copy Monthly Summary</span>
+                  <span>Copy Summary</span>
                 </>
               )}
             </button>
@@ -288,19 +292,19 @@ export function MonthSummaryView({
               href={shareUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-700 text-sm font-medium hover:bg-[#F5EFE1] whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl fm-btn-secondary text-sm font-medium whitespace-nowrap shrink-0"
             >
               <ExternalLink className="w-4 h-4" aria-hidden="true" />
-              <span>Share on WhatsApp</span>
+              <span>WhatsApp</span>
             </a>
 
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-700 text-sm font-medium hover:bg-[#F5EFE1] whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl fm-btn-secondary text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-4 h-4" aria-hidden="true" />
-              <span>Export CSV</span>
+              <span>CSV</span>
             </button>
           </div>
         </div>
@@ -352,13 +356,13 @@ export function MonthSummaryView({
       {/* Visual Monthly Budget Indicator */}
       <section
         aria-label="Monthly Budget Indicator"
-        className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl p-6 space-y-4 shadow-xs"
+        className="fm-card p-6 space-y-4"
       >
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-3 flex-wrap">
               <h2 className="text-base font-semibold text-stone-900">
-                Monthly Budget Indicator
+                Monthly Budget
               </h2>
               <span className={`text-xs font-semibold ${budgetStatusTextColor}`}>
                 {budgetStatusLabel}
@@ -529,13 +533,13 @@ export function MonthSummaryView({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Per-Person Ledger Table */}
-          <section className="lg:col-span-7 bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs">
-            <div className="px-6 py-4 border-b border-[#E7DEC9]">
+          <section className="lg:col-span-7 fm-card overflow-hidden">
+            <div className="px-6 py-4 fm-card-header">
               <h2 className="text-base font-semibold text-stone-900">
-                Per-Person Breakdown
+                Member Balances
               </h2>
               <p className="text-xs text-stone-500">
-                Total paid out of pocket vs. fair share of items eaten
+                Paid vs. fair share
               </p>
             </div>
 
@@ -638,13 +642,13 @@ export function MonthSummaryView({
 
           {/* Simplified Settlement Transfers & WhatsApp Summary */}
           <div className="lg:col-span-5 space-y-8">
-            <section className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs">
-              <div className="px-6 py-4 border-b border-[#E7DEC9]">
+            <section className="fm-card overflow-hidden">
+              <div className="px-6 py-4 fm-card-header">
                 <h2 className="text-base font-semibold text-stone-900">
-                  Who Pays Whom (Settlement Plan)
+                  Who Pays Whom
                 </h2>
                 <p className="text-xs text-stone-500">
-                  Minimized transfers to square up {formatMonthLabel(selectedMonth)}
+                  Easiest way to settle {formatMonthLabel(selectedMonth)}
                 </p>
               </div>
 
@@ -661,6 +665,17 @@ export function MonthSummaryView({
                     const isSettlingThis =
                       settlingTransfer?.fromId === t.fromId &&
                       settlingTransfer?.toId === t.toId;
+                    const fromFlatmate = state.flatmates.find((f) => f.id === t.fromId);
+                    const remindUrl = buildWhatsAppShareUrl(
+                      formatSettlementReminderMessage({
+                        flatName: state.flatName,
+                        monthLabel: formatMonthLabel(selectedMonth),
+                        fromName: t.fromName,
+                        toName: t.toName,
+                        amountLabel: formatCurrency(t.amount, state.currency),
+                      }),
+                      fromFlatmate?.phone,
+                    );
                     return (
                       <li key={`${t.fromId}-${t.toId}-${idx}`} className="px-6 py-4 space-y-3">
                         <div className="flex items-center justify-between gap-3">
@@ -680,6 +695,16 @@ export function MonthSummaryView({
                             <span className="font-mono tabular-nums font-bold text-stone-900 whitespace-nowrap">
                               {formatCurrency(t.amount, state.currency)}
                             </span>
+                            <a
+                              href={remindUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={`Send payment reminder to ${t.fromName} on WhatsApp`}
+                              aria-label={`Remind ${t.fromName} on WhatsApp`}
+                              className="p-1.5 rounded-lg border border-[#E7DEC9] bg-[#F7F2E7] text-[#1B4D3E] hover:bg-[#EFE7D4] transition-colors"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                            </a>
                             {onRecordSettlement ? (
                               <button
                                 type="button"
@@ -802,10 +827,10 @@ export function MonthSummaryView({
               ) : null}
             </section>
 
-            <section className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl overflow-hidden shadow-xs">
-              <div className="px-6 py-4 border-b border-[#E7DEC9] flex items-center justify-between">
+            <section className="fm-card overflow-hidden">
+              <div className="px-6 py-4 fm-card-header flex items-center justify-between">
                 <h2 className="text-base font-semibold text-stone-900">
-                  WhatsApp Group Report
+                  WhatsApp Report
                 </h2>
               </div>
               <div className="p-6 space-y-4">

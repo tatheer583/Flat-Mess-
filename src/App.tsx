@@ -5,6 +5,7 @@ import {
   getRedirectResult,
   onAuthStateChanged,
   reauthenticateWithCredential,
+  reauthenticateWithPopup,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -16,14 +17,17 @@ import {
 } from 'firebase/auth';
 import {
   AlertTriangle,
+  Lock,
   LogOut,
   Plus,
   RefreshCw,
   ShieldCheck,
+  UtensilsCrossed,
   WifiOff,
   X,
 } from 'lucide-react';
 import { MotionConfig, motion } from 'motion/react';
+import { AdminPanelView } from './components/AdminPanelView';
 import { DishMethodModal } from './components/DishMethodModal';
 import {
   ExpensesView,
@@ -49,6 +53,7 @@ import {
   formatAuthErrorMessage,
   googleAuthProvider,
 } from './lib/firebase';
+import { formatCurrency } from './lib/expenses';
 import {
   addChatMessageInFirestore,
   addExpenseInFirestore,
@@ -60,13 +65,18 @@ import {
   deleteGroceryItemInFirestore,
   deleteSettlementPaymentInFirestore,
   joinFlatGroupInFirestore,
+  mergeWorkspaceBackupInFirestore,
   provisionGroupMemberAccount,
+  recordActivityLogInFirestore,
   removeGroupMemberInFirestore,
   resetWorkspaceInFirestore,
   resolveUserFlatSession,
   subscribeFlatInviteConfig,
   subscribeFlatWorkspace,
   toggleGroceryItemInFirestore,
+  touchMemberPresenceInFirestore,
+  trackMemberLoginInFirestore,
+  trackMemberTabClickInFirestore,
   updateExpenseInFirestore,
   updateGroupMemberInFirestore,
   updateInviteConfigInFirestore,
@@ -78,7 +88,9 @@ import {
   loginIdentifierToAuthEmail,
 } from './lib/groupAuth';
 import { createInitialMessState } from './lib/seed';
+import { TRACKED_TAB_LABELS } from './lib/tracker';
 import type {
+  ActivityLogEntry,
   ChatMessageItem,
   DayKey,
   DayMenu,
@@ -89,17 +101,18 @@ import type {
   GroceryItem,
   GroupInviteConfig,
   GroupMember,
-  GroupRole,
+  MemberAnalyticsRecord,
   MemberStatus,
   MessState,
   ReminderConfig,
   ReminderLogEntry,
   SettlementPayment,
+  TrackedTabKey,
 } from './lib/types';
 
-type ActiveTab = 'today' | 'expenses' | 'menu' | 'month' | 'reminders' | 'group';
+type ActiveTab = TrackedTabKey;
 
-const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
+const BASE_NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'today', label: 'Today' },
   { id: 'expenses', label: 'Expenses' },
   { id: 'menu', label: 'Menu & Rota' },
@@ -107,6 +120,8 @@ const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'reminders', label: 'Reminders' },
   { id: 'group', label: 'Group' },
 ];
+
+const ADMIN_UNLOCK_DURATION_MS = 15 * 60_000;
 
 declare const __APP_BUILD_ID__: string | undefined;
 
@@ -155,6 +170,10 @@ export default function App() {
   const [ownerUid, setOwnerUid] = useState<string | null>(null);
   const [currentMember, setCurrentMember] = useState<GroupMember | null>(null);
   const [members, setMembers] = useState<GroupMember[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
+  const [memberAnalytics, setMemberAnalytics] = useState<MemberAnalyticsRecord[]>(
+    [],
+  );
   const [inviteConfig, setInviteConfig] = useState<GroupInviteConfig | null>(
     null,
   );
@@ -169,6 +188,7 @@ export default function App() {
   );
   const [sessionRefreshNonce, setSessionRefreshNonce] = useState(0);
 
+  const [adminUnlockedUntil, setAdminUnlockedUntil] = useState<number>(0);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authNotice, setAuthNotice] = useState('');
@@ -242,19 +262,56 @@ export default function App() {
     });
   }, []);
 
-  // Desktop keyboard shortcuts: Alt+1..6 switches main tabs when logged in
+  // Strictly single-admin model: ONLY the single flat owner holds Admin privileges.
+  const isAdmin = useMemo(
+    () => Boolean(user && ownerUid && user.uid === ownerUid),
+    [user, ownerUid],
+  );
+
+  const navItems = useMemo(
+    () =>
+      isAdmin
+        ? [...BASE_NAV_ITEMS, { id: 'admin' as ActiveTab, label: 'Admin' }]
+        : BASE_NAV_ITEMS,
+    [isAdmin],
+  );
+
+  const isAdminPanelUnlocked =
+    isAdmin && adminUnlockedUntil > Date.now();
+
+  // Auto-lock Admin Panel after timeout and guard non-admins out of 'admin' tab
+  useEffect(() => {
+    if (!isAdmin && activeTab === 'admin') {
+      setActiveTab('today');
+    }
+  }, [isAdmin, activeTab]);
+
+  useEffect(() => {
+    if (!adminUnlockedUntil) return;
+    const remaining = adminUnlockedUntil - Date.now();
+    if (remaining <= 0) {
+      setAdminUnlockedUntil(0);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setAdminUnlockedUntil(0);
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [adminUnlockedUntil]);
+
+  // Desktop keyboard shortcuts: Alt+1..7 switches main tabs when logged in
   useEffect(() => {
     const handleTabShortcut = (e: KeyboardEvent) => {
       if (!activeFlatId || !e.altKey || e.ctrlKey || e.metaKey) return;
       const idx = Number(e.key) - 1;
-      if (idx >= 0 && idx < NAV_ITEMS.length) {
+      if (idx >= 0 && idx < navItems.length) {
         e.preventDefault();
-        setActiveTab(NAV_ITEMS[idx].id);
+        setActiveTab(navItems[idx].id);
       }
     };
     window.addEventListener('keydown', handleTabShortcut);
     return () => window.removeEventListener('keydown', handleTabShortcut);
-  }, [activeFlatId]);
+  }, [activeFlatId, navItems]);
 
   // Track browser online/offline transitions for instant reconnect UX
   useEffect(() => {
@@ -290,6 +347,7 @@ export default function App() {
         setRevokedFlatId(undefined);
         setSessionOfflineError(null);
         setChatMessages([]);
+        setAdminUnlockedUntil(0);
         setState(createCleanEmptyState(getTodayIso()));
         setGroupLoading(false);
         clearSensitiveLocalCaches();
@@ -383,6 +441,14 @@ export default function App() {
             if (cancelled) return;
             setChatMessages(msgs);
           },
+          onActivityLogsUpdate: (logs) => {
+            if (cancelled) return;
+            setActivityLogs(logs);
+          },
+          onAnalyticsUpdate: (records) => {
+            if (cancelled) return;
+            setMemberAnalytics(records);
+          },
           onSyncStatusChange: (nextStatus) => {
             if (!cancelled) setSyncStatus(nextStatus);
           },
@@ -416,18 +482,8 @@ export default function App() {
     };
   }, [user, sessionRefreshNonce]);
 
-  const isAdmin = useMemo(
-    () =>
-      Boolean(
-        currentMember &&
-          (currentMember.role === 'admin' ||
-            (ownerUid && currentMember.uid === ownerUid)),
-      ),
-    [currentMember, ownerUid],
-  );
-
   // Reactive admin-only subscription to `/flats/{flatId}/meta/invite`
-  // Handles live role promotion/demotion without requiring a page reload.
+  // Handles live role changes without requiring a page reload.
   useEffect(() => {
     if (!activeFlatId || !isAdmin) {
       setInviteConfig(null);
@@ -436,6 +492,37 @@ export default function App() {
     return subscribeFlatInviteConfig(activeFlatId, setInviteConfig);
   }, [activeFlatId, isAdmin]);
 
+  // Real Access Tracker: updates member's Last Seen & logs one real login event per browser session
+  useEffect(() => {
+    if (!activeFlatId || !user || !currentMember || currentMember.status !== 'active') {
+      return;
+    }
+    void touchMemberPresenceInFirestore(activeFlatId, user.uid);
+    const sessionKey = `gkm-access-logged:${activeFlatId}:${user.uid}`;
+    let alreadyLogged = false;
+    try {
+      alreadyLogged = window.sessionStorage.getItem(sessionKey) === '1';
+      if (!alreadyLogged) {
+        window.sessionStorage.setItem(sessionKey, '1');
+      }
+    } catch {
+      alreadyLogged = false;
+    }
+    if (!alreadyLogged) {
+      const loginActor = {
+        uid: user.uid,
+        displayName: currentMember.displayName,
+        username: currentMember.username,
+      };
+      void trackMemberLoginInFirestore(activeFlatId, loginActor);
+      void recordActivityLogInFirestore(activeFlatId, loginActor, {
+        action: 'login',
+        summary: `${currentMember.displayName} signed in`,
+        detail: `@${currentMember.username} opened workspace`,
+      });
+    }
+  }, [activeFlatId, user, currentMember?.uid, currentMember?.status]);
+
   const actor = useMemo(
     () => ({
       uid: user?.uid ?? '',
@@ -443,6 +530,7 @@ export default function App() {
         currentMember?.displayName ||
         user?.displayName ||
         formatLoginNameFromEmail(user?.email),
+      username: currentMember?.username,
     }),
     [user, currentMember],
   );
@@ -688,7 +776,19 @@ export default function App() {
     setAuthError('');
     setAuthNotice('');
     setWelcomeInviteBanner(null);
+    setAdminUnlockedUntil(0);
+    setActivityLogs([]);
+    setMemberAnalytics([]);
     try {
+      try {
+        if (activeFlatId && user) {
+          window.sessionStorage.removeItem(
+            `gkm-access-logged:${activeFlatId}:${user.uid}`,
+          );
+        }
+      } catch {
+        // ignore storage errors
+      }
       clearSensitiveLocalCaches();
       await signOut(auth);
     } catch (err) {
@@ -719,8 +819,23 @@ export default function App() {
 
   // --- Shared Flat Workspace Handlers ---
 
+  const navigateToTab = useCallback(
+    (nextTab: ActiveTab) => {
+      setActiveTab(nextTab);
+      if (!activeFlatId || !user || !currentMember || currentMember.status !== 'active') {
+        return;
+      }
+      void trackMemberTabClickInFirestore(activeFlatId, actor, nextTab);
+      void recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'tab_click',
+        summary: `Opened ${TRACKED_TAB_LABELS[nextTab]} tab`,
+      });
+    },
+    [activeFlatId, user, currentMember, actor],
+  );
+
   const handleGoToLogExpense = () => {
-    setActiveTab('expenses');
+    navigateToTab('expenses');
     setFocusFormSignal((n) => n + 1);
   };
 
@@ -734,14 +849,23 @@ export default function App() {
       delete nextOverrides[date];
     }
     setState({ ...prev, cookOverrides: nextOverrides });
-    try {
-      await updateWorkspaceInFirestore(activeFlatId, {
-        cookOverrides: nextOverrides,
-      });
-    } catch (err) {
+    const ok = await runOfflineSafeWrite(
+      () => updateWorkspaceInFirestore(activeFlatId, { cookOverrides: nextOverrides }),
+      'Failed to save cook swap.',
+    );
+    if (!ok) {
       setState(prev);
-      reportSyncError(err, 'Failed to save cook swap.');
+      return;
     }
+    const targetName = flatmateId
+      ? stateRef.current.flatmates.find((f) => f.id === flatmateId)?.name ?? 'Flatmate'
+      : null;
+    void recordActivityLogInFirestore(activeFlatId, actor, {
+      action: 'cook_swap',
+      summary: targetName
+        ? `Swapped cook for ${date} to ${targetName}`
+        : `Reset cook override for ${date}`,
+    });
   };
 
   const handleToggleAttendance = async (
@@ -755,24 +879,43 @@ export default function App() {
     const nextDay = { ...(prevMap[dateIso] ?? {}), [flatmateId]: eating };
     const nextAttendance = { ...prevMap, [dateIso]: nextDay };
     setState({ ...prev, mealAttendance: nextAttendance });
-    try {
-      await updateWorkspaceInFirestore(activeFlatId, {
-        mealAttendance: nextAttendance,
-      });
-    } catch (err) {
+    const ok = await runOfflineSafeWrite(
+      () => updateWorkspaceInFirestore(activeFlatId, { mealAttendance: nextAttendance }),
+      'Failed to update meal attendance.',
+    );
+    if (!ok) {
       setState(prev);
-      reportSyncError(err, 'Failed to update meal attendance.');
+      return;
     }
+    const memberName =
+      stateRef.current.flatmates.find((f) => f.id === flatmateId)?.name ?? 'Member';
+    void recordActivityLogInFirestore(activeFlatId, actor, {
+      action: 'attendance_toggle',
+      summary: `Marked ${memberName} as ${eating ? 'Eating' : 'Out'}`,
+      detail: `Meal attendance for ${dateIso}`,
+    });
   };
 
   const handleAddExpense = async (
     payload: Omit<Expense, 'id' | 'createdAt'>,
   ): Promise<boolean> => {
     if (!activeFlatId) return false;
-    return runOfflineSafeWrite(
+    const ok = await runOfflineSafeWrite(
       () => addExpenseInFirestore(activeFlatId, actor, payload),
       'Failed to add expense.',
     );
+    if (ok) {
+      const curr = stateRef.current.currency;
+      const payerName =
+        stateRef.current.flatmates.find((f) => f.id === payload.paidById)?.name ??
+        'Flatmate';
+      void recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'expense_add',
+        summary: `Added ${payload.description} (${formatCurrency(payload.amount, curr)})`,
+        detail: `Paid by ${payerName} · ${payload.category} · Split among ${payload.splitBetweenIds.length}`,
+      });
+    }
+    return ok;
   };
 
   const handleUpdateExpense = async (
@@ -780,18 +923,42 @@ export default function App() {
     payload: Omit<Expense, 'id' | 'createdAt'>,
   ): Promise<boolean> => {
     if (!activeFlatId) return false;
-    return runOfflineSafeWrite(
-      () => updateExpenseInFirestore(activeFlatId, id, payload),
+    const prevExp = stateRef.current.expenses.find((e) => e.id === id);
+    const ok = await runOfflineSafeWrite(
+      () => updateExpenseInFirestore(activeFlatId, id, payload, actor.displayName),
       'Failed to update expense.',
     );
+    if (ok) {
+      const curr = stateRef.current.currency;
+      const priceNote =
+        prevExp && prevExp.amount !== payload.amount
+          ? `Price updated: ${formatCurrency(prevExp.amount, curr)} → ${formatCurrency(payload.amount, curr)}`
+          : `Amount: ${formatCurrency(payload.amount, curr)} · ${payload.category}`;
+      void recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'expense_edit',
+        summary: `Updated ${payload.description}`,
+        detail: priceNote,
+      });
+    }
+    return ok;
   };
 
   const handleDeleteExpense = async (id: string): Promise<boolean> => {
     if (!activeFlatId) return false;
-    return runOfflineSafeWrite(
+    const prevExp = stateRef.current.expenses.find((e) => e.id === id);
+    const ok = await runOfflineSafeWrite(
       () => deleteExpenseInFirestore(activeFlatId, id),
       'Failed to delete expense.',
     );
+    if (ok && prevExp) {
+      const curr = stateRef.current.currency;
+      void recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'expense_delete',
+        summary: `Deleted ${prevExp.description} (${formatCurrency(prevExp.amount, curr)})`,
+        detail: `Category: ${prevExp.category}`,
+      });
+    }
+    return ok;
   };
 
   const handleRecordSettlement = async (
@@ -801,18 +968,44 @@ export default function App() {
     >,
   ): Promise<boolean> => {
     if (!activeFlatId) return false;
-    return runOfflineSafeWrite(
+    const ok = await runOfflineSafeWrite(
       () => addSettlementPaymentInFirestore(activeFlatId, actor, payload),
       'Failed to record settlement payment.',
     );
+    if (ok) {
+      const curr = stateRef.current.currency;
+      const fromName =
+        stateRef.current.flatmates.find((f) => f.id === payload.fromId)?.name ??
+        'Member';
+      const toName =
+        stateRef.current.flatmates.find((f) => f.id === payload.toId)?.name ??
+        'Member';
+      void recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'settlement_paid',
+        summary: `Marked paid: ${fromName} → ${toName} (${formatCurrency(payload.amount, curr)})`,
+        detail: `Method: ${payload.method}${payload.note ? ` · ${payload.note}` : ''}`,
+      });
+    }
+    return ok;
   };
 
   const handleDeleteSettlement = async (settlementId: string): Promise<void> => {
     if (!activeFlatId) return;
-    await runOfflineSafeWrite(
+    const prevPay = (stateRef.current.settlementPayments ?? []).find(
+      (p) => p.id === settlementId,
+    );
+    const ok = await runOfflineSafeWrite(
       () => deleteSettlementPaymentInFirestore(activeFlatId, settlementId),
       'Failed to remove settlement payment.',
     );
+    if (ok && prevPay) {
+      const curr = stateRef.current.currency;
+      void recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'settlement_delete',
+        summary: `Removed payment record (${formatCurrency(prevPay.amount, curr)})`,
+        detail: `Month ${prevPay.monthKey}`,
+      });
+    }
   };
 
   const handleAddGroceryItem = async (payload: {
@@ -821,32 +1014,58 @@ export default function App() {
     category: ExpenseCategory;
   }): Promise<boolean> => {
     if (!activeFlatId) return false;
-    return runOfflineSafeWrite(
+    const ok = await runOfflineSafeWrite(
       () => addGroceryItemInFirestore(activeFlatId, actor, payload),
       'Failed to add grocery item.',
     );
+    if (ok) {
+      void recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'grocery_action',
+        summary: `Added to shopping list: ${payload.name}`,
+        detail: payload.quantity
+          ? `${payload.quantity} · ${payload.category}`
+          : payload.category,
+      });
+    }
+    return ok;
   };
 
   const handleToggleGroceryItem = async (item: GroceryItem): Promise<void> => {
     if (!activeFlatId) return;
-    await runOfflineSafeWrite(
+    const nextBought = !item.bought;
+    const ok = await runOfflineSafeWrite(
       () =>
         toggleGroceryItemInFirestore(
           activeFlatId,
           item.id,
-          !item.bought,
-          !item.bought ? actor.displayName : null,
+          nextBought,
+          nextBought ? actor.displayName : null,
         ),
       'Failed to update grocery item.',
     );
+    if (ok) {
+      void recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'grocery_action',
+        summary: `${nextBought ? 'Bought' : 'Unchecked'} grocery: ${item.name}`,
+      });
+    }
   };
 
   const handleDeleteGroceryItem = async (itemId: string): Promise<void> => {
     if (!activeFlatId) return;
-    await runOfflineSafeWrite(
+    const prevItem = (stateRef.current.groceryItems ?? []).find(
+      (g) => g.id === itemId,
+    );
+    const ok = await runOfflineSafeWrite(
       () => deleteGroceryItemInFirestore(activeFlatId, itemId),
       'Failed to remove grocery item.',
     );
+    if (ok && prevItem) {
+      void recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'grocery_action',
+        summary: `Removed from shopping list: ${prevItem.name}`,
+      });
+    }
   };
 
   const handleConvertBoughtToExpense = (boughtItems: GroceryItem[]) => {
@@ -861,7 +1080,7 @@ export default function App() {
       description: summary,
       category: primaryCategory,
     });
-    setActiveTab('expenses');
+    navigateToTab('expenses');
     setFocusFormSignal((n) => n + 1);
   };
 
@@ -875,14 +1094,42 @@ export default function App() {
     if (!activeFlatId || !isAdmin) return false;
     const prev = stateRef.current;
     setState({ ...prev, ...patch });
-    try {
-      await updateWorkspaceInFirestore(activeFlatId, patch);
-      return true;
-    } catch (err) {
+    const ok = await runOfflineSafeWrite(
+      () => updateWorkspaceInFirestore(activeFlatId, patch),
+      'Failed to save menu & rotation.',
+    );
+    if (!ok) {
       setState(prev);
-      reportSyncError(err, 'Failed to save menu & rotation.');
       return false;
     }
+    void recordActivityLogInFirestore(activeFlatId, actor, {
+      action: 'settings_update',
+      summary: `Updated flat menu, rota & settings`,
+      detail: `Flat: ${patch.flatName} · ${patch.flatmates.length} flatmates`,
+    });
+    return true;
+  };
+
+  const handleRenameFlat = async (nextFlatName: string): Promise<boolean> => {
+    if (!activeFlatId || !isAdmin) return false;
+    const cleanName = nextFlatName.trim().slice(0, 80);
+    if (cleanName.length < 2) return false;
+    const prev = stateRef.current;
+    setState({ ...prev, flatName: cleanName });
+    const ok = await runOfflineSafeWrite(
+      () => updateWorkspaceInFirestore(activeFlatId, { flatName: cleanName }),
+      'Failed to update flat name.',
+    );
+    if (!ok) {
+      setState(prev);
+      return false;
+    }
+    void recordActivityLogInFirestore(activeFlatId, actor, {
+      action: 'settings_update',
+      summary: `Renamed flat: ${prev.flatName} → ${cleanName}`,
+      detail: 'All existing expenses, members, and settlements preserved',
+    });
+    return true;
   };
 
   const handleUploadDishPhoto = async (dayKey: DayKey, file: File) => {
@@ -946,14 +1193,20 @@ export default function App() {
     if (!activeFlatId || !isAdmin) return false;
     const prev = stateRef.current;
     setState({ ...prev, monthlyBudgetLimit });
-    try {
-      await updateWorkspaceInFirestore(activeFlatId, { monthlyBudgetLimit });
-      return true;
-    } catch (err) {
+    const ok = await runOfflineSafeWrite(
+      () => updateWorkspaceInFirestore(activeFlatId, { monthlyBudgetLimit }),
+      'Failed to update monthly budget limit.',
+    );
+    if (!ok) {
       setState(prev);
-      reportSyncError(err, 'Failed to update monthly budget limit.');
       return false;
     }
+    void recordActivityLogInFirestore(activeFlatId, actor, {
+      action: 'budget_update',
+      summary: `Updated monthly budget limit`,
+      detail: `${formatCurrency(prev.monthlyBudgetLimit, prev.currency)} → ${formatCurrency(monthlyBudgetLimit, prev.currency)}`,
+    });
+    return true;
   };
 
   const handleUpdateReminderConfig = async (
@@ -965,14 +1218,20 @@ export default function App() {
     }
     const prev = stateRef.current;
     setState({ ...prev, reminderConfig });
-    try {
-      await updateWorkspaceInFirestore(activeFlatId, { reminderConfig });
-      return true;
-    } catch (err) {
+    const ok = await runOfflineSafeWrite(
+      () => updateWorkspaceInFirestore(activeFlatId, { reminderConfig }),
+      'Failed to save reminder schedule.',
+    );
+    if (!ok) {
       setState(prev);
-      reportSyncError(err, 'Failed to save reminder schedule.');
       return false;
     }
+    void recordActivityLogInFirestore(activeFlatId, actor, {
+      action: 'settings_update',
+      summary: 'Updated reminder schedule',
+      detail: `Morning ${reminderConfig.morningTime} · Afternoon ${reminderConfig.afternoonTime}`,
+    });
+    return true;
   };
 
   const handleMergeReminderLogs = (reminderLogs: ReminderLogEntry[]) => {
@@ -993,6 +1252,13 @@ export default function App() {
       reminderLogs: [tempEntry, ...prev.reminderLogs].slice(0, 30),
     };
     setState(optimistic);
+    if (activeFlatId) {
+      void recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'reminder_action',
+        summary: `Reminder for ${entry.cookName} (${entry.channel})`,
+        detail: entry.statusDetail || `Cook date ${entry.date}`,
+      });
+    }
     try {
       const saved = await logReminderDispatchApi(entry, optimistic);
       setState((curr) => ({ ...curr, reminderLogs: saved.reminderLogs }));
@@ -1015,14 +1281,23 @@ export default function App() {
     imported: MessState,
   ): Promise<boolean> => {
     if (!activeFlatId || !isAdmin) return false;
-    const prev = stateRef.current;
-    setState(imported);
     try {
-      await resetWorkspaceInFirestore(activeFlatId, actor, imported);
+      // Safe non-destructive merge: adds missing expenses/settlements without wiping existing cloud data
+      const res = await mergeWorkspaceBackupInFirestore({
+        flatId: activeFlatId,
+        actor,
+        existingExpenses: stateRef.current.expenses,
+        existingSettlements: stateRef.current.settlementPayments ?? [],
+        incoming: imported,
+      });
+      void recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'backup_merge',
+        summary: `Safely merged backup (+${res.addedExpenses} expenses, +${res.addedSettlements} settlements)`,
+        detail: `Preserved existing data (${res.skippedExpenses} duplicate expenses skipped)`,
+      });
       return true;
     } catch (err) {
-      setState(prev);
-      reportSyncError(err, 'Failed to restore workspace backup.');
+      reportSyncError(err, 'Failed to merge workspace backup.');
       return false;
     }
   };
@@ -1044,20 +1319,60 @@ export default function App() {
     }
   };
 
-  const handleUpdateMember = async (
+  const handleUnlockAdminWithPassword = async (
+    password: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    if (!user || !user.email || !isAdmin) {
+      return { ok: false, error: 'Only the single Flat Admin can unlock this panel.' };
+    }
+    try {
+      const cred = EmailAuthProvider.credential(user.email, password);
+      await reauthenticateWithCredential(user, cred);
+      setAdminUnlockedUntil(Date.now() + ADMIN_UNLOCK_DURATION_MS);
+      if (activeFlatId) {
+        void recordActivityLogInFirestore(activeFlatId, actor, {
+          action: 'member_access',
+          summary: 'Admin Panel unlocked',
+          detail: 'Verified Admin password',
+        });
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: formatAuthErrorMessage(err) };
+    }
+  };
+
+  const handleUnlockAdminWithGoogle = async (): Promise<
+    { ok: true } | { ok: false; error: string }
+  > => {
+    if (!user || !isAdmin) {
+      return { ok: false, error: 'Only the single Flat Admin can unlock this panel.' };
+    }
+    try {
+      await reauthenticateWithPopup(user, googleAuthProvider);
+      setAdminUnlockedUntil(Date.now() + ADMIN_UNLOCK_DURATION_MS);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: formatAuthErrorMessage(err) };
+    }
+  };
+
+  const handleUpdateMemberStatus = async (
     memberUid: string,
-    patch: Partial<{
-      role: GroupRole;
-      status: MemberStatus;
-      flatmateId: string | null;
-    }>,
+    status: MemberStatus,
   ): Promise<boolean> => {
     if (!activeFlatId || !isAdmin) return false;
     try {
-      await updateGroupMemberInFirestore(activeFlatId, memberUid, patch);
+      await updateGroupMemberInFirestore(activeFlatId, memberUid, { status });
+      const target = members.find((m) => m.uid === memberUid);
+      void recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'member_access',
+        summary: `${status === 'revoked' ? 'Paused' : 'Restored'} access for ${target?.displayName ?? 'member'}`,
+        detail: target?.username ? `@${target.username}` : undefined,
+      });
       return true;
     } catch (err) {
-      reportSyncError(err, 'Failed to update member permissions.');
+      reportSyncError(err, 'Failed to update member access.');
       return false;
     }
   };
@@ -1065,7 +1380,13 @@ export default function App() {
   const handleRemoveMember = async (memberUid: string): Promise<boolean> => {
     if (!activeFlatId || !isAdmin) return false;
     try {
+      const target = members.find((m) => m.uid === memberUid);
       await removeGroupMemberInFirestore(activeFlatId, memberUid);
+      void recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'member_access',
+        summary: `Removed ${target?.displayName ?? 'member'} from flat`,
+        detail: target?.username ? `@${target.username}` : undefined,
+      });
       return true;
     } catch (err) {
       reportSyncError(err, 'Failed to remove member.');
@@ -1080,6 +1401,12 @@ export default function App() {
     if (!activeFlatId || !user || !isAdmin) return false;
     try {
       await updateInviteConfigInFirestore(activeFlatId, user.uid, config);
+      void recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'member_access',
+        summary: config.allowJoin
+          ? 'Unlocked group invite joins'
+          : 'Locked new group joins',
+      });
       return true;
     } catch (err) {
       reportSyncError(err, 'Failed to update group invite settings.');
@@ -1092,17 +1419,23 @@ export default function App() {
     identifier: string;
     password: string;
     flatmateId?: string | null;
-    role: GroupRole;
   }): Promise<
     { ok: true; username: string; displayName: string } | { ok: false; error: string }
   > => {
     if (!activeFlatId || !isAdmin) {
-      return { ok: false, error: 'Only Flat Admin can create member accounts.' };
+      return { ok: false, error: 'Only the Flat Admin can create member accounts.' };
     }
     try {
+      // Strictly enforce single-admin model: all provisioned flatmates are regular members.
       const created = await provisionGroupMemberAccount({
         flatId: activeFlatId,
         ...params,
+        role: 'member',
+      });
+      void recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'member_access',
+        summary: `Created unique login for ${created.displayName} (@${created.username})`,
+        detail: 'Role: Member (Single-Admin locked)',
       });
       return {
         ok: true,
@@ -1127,6 +1460,10 @@ export default function App() {
     if (!activeFlatId) return;
     await addChatMessageInFirestore(activeFlatId, actor, userMsg);
     await addChatMessageInFirestore(activeFlatId, actor, modelMsg);
+    void recordActivityLogInFirestore(activeFlatId, actor, {
+      action: 'assistant_query',
+      summary: `Asked Mess Assistant: ${userMsg.text.trim().slice(0, 120)}`,
+    });
   };
 
   const handleClearChatMessages = async () => {
@@ -1144,13 +1481,13 @@ export default function App() {
   // --- GATE 1: Loading session ---
   if (!authReady || (user && groupLoading && !activeFlatId)) {
     return (
-      <div className="min-h-screen bg-[#FBF6EB] text-stone-800 flex items-center justify-center px-4">
-        <div className="bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl px-6 py-5 shadow-xs flex items-center gap-3 text-sm">
+      <div className="min-h-screen text-stone-800 flex items-center justify-center px-4">
+        <div className="fm-card px-6 py-4 flex items-center gap-3 text-sm font-medium">
           <ShieldCheck
             className="w-5 h-5 text-[#1B4D3E] animate-pulse"
             aria-hidden="true"
           />
-          <span>Verifying group member session...</span>
+          <span>Opening your flat...</span>
         </div>
       </div>
     );
@@ -1228,44 +1565,50 @@ export default function App() {
   // --- AUTHENTICATED SHARED FLAT WORKSPACE ---
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen bg-[#FBF6EB] text-stone-900 flex flex-col">
-        {/* Strict 3-Zone Top Bar */}
-        <header className="bg-[#FFFDF9]/95 backdrop-blur-xs border-b border-[#E7DEC9] sticky top-0 z-30">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3 sm:gap-8">
+      <div className="min-h-screen text-stone-900 flex flex-col">
+        {/* Glassmorphic 3-Zone Top Bar */}
+        <header className="bg-[#FFFDF9]/85 backdrop-blur-md border-b border-[#E6DCC6] shadow-[0_1px_12px_-6px_rgba(28,25,23,0.08)] sticky top-0 z-30">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-15 flex items-center justify-between gap-3 sm:gap-8">
             <button
               type="button"
-              onClick={() => setActiveTab('today')}
-              className="font-display text-lg font-bold tracking-tight text-stone-900 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4D3E]"
+              onClick={() => navigateToTab('today')}
+              className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-stone-900 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4D3E]"
             >
-              {state.flatName || 'Flat Mess'}
+              <span className="w-8 h-8 rounded-xl fm-btn-primary inline-flex items-center justify-center shrink-0">
+                <UtensilsCrossed className="w-4 h-4 text-white" aria-hidden="true" />
+              </span>
+              <span>{state.flatName || 'Ghareeb Khana Mess'}</span>
             </button>
 
             <nav
               aria-label="Primary navigation"
-              className="hidden md:flex items-center gap-6"
+              className="hidden md:flex items-center gap-1"
             >
-              {NAV_ITEMS.map((item) => {
+              {navItems.map((item) => {
                 const isActive = activeTab === item.id;
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setActiveTab(item.id)}
+                    onClick={() => navigateToTab(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`relative py-4 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`relative inline-flex items-center gap-1 px-3.5 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       isActive
-                        ? 'text-stone-900'
-                        : 'text-stone-600 hover:text-stone-900'
+                        ? 'text-[#164637] font-semibold'
+                        : 'text-stone-600 hover:text-stone-900 hover:bg-[#F5EFE1]/70'
                     }`}
                   >
-                    {item.label}
                     {isActive ? (
                       <motion.span
                         layoutId="desktop-nav-underline"
                         transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                        className="absolute inset-x-0 bottom-0 h-0.5 bg-[#1B4D3E]"
+                        className="absolute inset-0 rounded-xl bg-[#1B4D3E]/10 border border-[#1B4D3E]/15 -z-10"
                       />
                     ) : null}
+                    {item.id === 'admin' ? (
+                      <Lock className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
+                    ) : null}
+                    <span>{item.label}</span>
                   </button>
                 );
               })}
@@ -1274,9 +1617,9 @@ export default function App() {
             <div className="shrink-0 flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setActiveTab('group')}
-                title={`Signed in as ${currentMember.displayName} (@${currentMember.username}) · ${isAdmin ? 'Admin' : 'Member'} · Sync: ${syncStatus}`}
-                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-700 text-xs font-medium hover:bg-[#F5EFE1] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => navigateToTab('group')}
+                title={`${currentMember.displayName} (@${currentMember.username}) · ${isAdmin ? 'Admin' : 'Member'} · ${syncStatus}`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl fm-btn-secondary text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span
                   className={`w-2 h-2 rounded-full shrink-0 ${
@@ -1292,7 +1635,7 @@ export default function App() {
                   {currentMember.displayName.split(' ')[0]}
                 </span>
                 {isAdmin ? (
-                  <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-[#1B4D3E]/10 text-[#1B4D3E] text-[10px] font-semibold">
+                  <span className="hidden sm:inline px-1.5 py-0.5 rounded-md bg-[#1B4D3E]/10 text-[#1B4D3E] text-[10px] font-semibold">
                     Admin
                   </span>
                 ) : null}
@@ -1304,7 +1647,7 @@ export default function App() {
                 onClick={() => void handleSignOut()}
                 title="Sign out"
                 aria-label="Sign out"
-                className="p-2 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-600 hover:text-stone-900 hover:bg-[#F5EFE1] transition-colors cursor-pointer disabled:opacity-50"
+                className="p-2 rounded-xl fm-btn-secondary text-stone-600 hover:text-stone-900 cursor-pointer disabled:opacity-50"
               >
                 <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
@@ -1314,10 +1657,10 @@ export default function App() {
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.97 }}
                 onClick={handleGoToLogExpense}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1B4D3E] text-white text-xs font-medium hover:bg-[#143B2F] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4D3E]"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl fm-btn-primary text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4D3E]"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Log Expense</span>
+                <span>Add Bill</span>
               </motion.button>
             </div>
           </div>
@@ -1325,24 +1668,27 @@ export default function App() {
           {/* Mobile navigation row */}
           <nav
             aria-label="Mobile navigation"
-            className="md:hidden border-t border-[#E7DEC9] bg-[#FFFDF9] overflow-x-auto"
+            className="md:hidden border-t border-[#EDE4D1] bg-[#FFFDF9]/95 overflow-x-auto"
           >
-            <div className="px-4 flex items-center gap-5 min-w-max">
-              {NAV_ITEMS.map((item) => {
+            <div className="px-4 py-1.5 flex items-center gap-1.5 min-w-max">
+              {navItems.map((item) => {
                 const isActive = activeTab === item.id;
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setActiveTab(item.id)}
+                    onClick={() => navigateToTab(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`h-10 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       isActive
-                        ? 'border-[#1B4D3E] text-stone-900'
-                        : 'border-transparent text-stone-600'
+                        ? 'bg-[#1B4D3E] text-white shadow-2xs'
+                        : 'text-stone-600 hover:bg-[#F5EFE1]'
                     }`}
                   >
-                    {item.label}
+                    {item.id === 'admin' ? (
+                      <Lock className="w-3 h-3" aria-hidden="true" />
+                    ) : null}
+                    <span>{item.label}</span>
                   </button>
                 );
               })}
@@ -1370,12 +1716,10 @@ export default function App() {
           {syncStatus === 'offline' ? (
             <div
               role="status"
-              className="bg-[#FFFDF9] border border-amber-300/80 rounded-xl px-4 py-2.5 flex items-center gap-2.5 text-xs text-stone-800 shadow-xs"
+              className="fm-card px-4 py-2.5 flex items-center gap-2.5 text-xs text-stone-700"
             >
               <WifiOff className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
-              <span>
-                Offline mode — viewing cached flat data. Any new expenses or attendance changes will sync automatically once reconnected.
-              </span>
+              <span>Offline — changes will sync automatically when you reconnect.</span>
             </div>
           ) : null}
 
@@ -1465,11 +1809,18 @@ export default function App() {
                 onToggleAttendance={handleToggleAttendance}
                 onSwapCook={handleSwapCook}
                 onLogReminder={handleLogReminder}
-                onGoToTab={setActiveTab}
+                onGoToTab={navigateToTab}
                 onUploadDishPhoto={handleUploadDishPhoto}
-                onOpenMethod={(dayKey, cookName) =>
-                  setMethodModalTarget({ dayKey, cookName })
-                }
+                onOpenMethod={(dayKey, cookName) => {
+                  setMethodModalTarget({ dayKey, cookName });
+                  if (activeFlatId) {
+                    const dayObj = state.weeklyMenu.find((d) => d.day === dayKey);
+                    void recordActivityLogInFirestore(activeFlatId, actor, {
+                      action: 'export_action',
+                      summary: `Viewed recipe: ${dayObj?.dinner || dayObj?.label || dayKey}`,
+                    });
+                  }
+                }}
               />
             ) : null}
 
@@ -1532,20 +1883,40 @@ export default function App() {
                 state={state}
                 currentMember={currentMember}
                 members={members}
-                inviteConfig={inviteConfig}
                 syncStatus={syncStatus}
                 canChangePassword={canChangePassword}
+                onOpenAdminPanel={isAdmin ? () => navigateToTab('admin') : undefined}
                 onUpdateMyProfile={handleUpdateMyProfile}
                 onChangePassword={handleChangePassword}
-                onUpdateMember={handleUpdateMember}
-                onRemoveMember={handleRemoveMember}
-                onUpdateInviteConfig={handleUpdateInviteConfig}
-                onProvisionMember={handleProvisionMember}
                 onAddGroceryItem={handleAddGroceryItem}
                 onToggleGroceryItem={handleToggleGroceryItem}
                 onDeleteGroceryItem={handleDeleteGroceryItem}
                 onConvertBoughtToExpense={handleConvertBoughtToExpense}
                 onSignOut={handleSignOut}
+              />
+            ) : null}
+
+            {activeTab === 'admin' && isAdmin ? (
+              <AdminPanelView
+                flatId={activeFlatId}
+                ownerUid={ownerUid}
+                state={state}
+                currentMember={currentMember}
+                members={members}
+                activityLogs={activityLogs}
+                memberAnalytics={memberAnalytics}
+                inviteConfig={inviteConfig}
+                usesPasswordAuth={canChangePassword}
+                isUnlocked={isAdminPanelUnlocked}
+                onUnlockWithPassword={handleUnlockAdminWithPassword}
+                onUnlockWithGoogle={handleUnlockAdminWithGoogle}
+                onLockPanel={() => setAdminUnlockedUntil(0)}
+                onRenameFlat={handleRenameFlat}
+                onMergeBackup={handleImportWorkspace}
+                onProvisionMember={handleProvisionMember}
+                onUpdateMemberStatus={handleUpdateMemberStatus}
+                onRemoveMember={handleRemoveMember}
+                onUpdateInviteConfig={handleUpdateInviteConfig}
               />
             ) : null}
           </motion.div>

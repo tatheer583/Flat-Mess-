@@ -45,6 +45,63 @@ export interface GroupMember {
   role: GroupRole;
   status: MemberStatus;
   joinedAt: string;
+  lastSeenAt?: string;
+  lastDevice?: string;
+}
+
+export type TrackedTabKey =
+  | 'today'
+  | 'expenses'
+  | 'menu'
+  | 'month'
+  | 'reminders'
+  | 'group'
+  | 'admin';
+
+export type ActivityAction =
+  | 'login'
+  | 'tab_click'
+  | 'expense_add'
+  | 'expense_edit'
+  | 'expense_delete'
+  | 'settlement_paid'
+  | 'settlement_delete'
+  | 'grocery_action'
+  | 'attendance_toggle'
+  | 'cook_swap'
+  | 'reminder_action'
+  | 'assistant_query'
+  | 'export_action'
+  | 'budget_update'
+  | 'settings_update'
+  | 'member_access'
+  | 'backup_merge';
+
+export interface ActivityLogEntry {
+  id: string;
+  action: ActivityAction;
+  summary: string;
+  detail?: string;
+  actorUid: string;
+  actorName: string;
+  actorUsername?: string;
+  device?: string;
+  createdAt: string;
+}
+
+export interface MemberAnalyticsRecord {
+  uid: string;
+  displayName: string;
+  username?: string;
+  loginCount: number;
+  totalClicks: number;
+  totalActions: number;
+  tabClicks: Partial<Record<TrackedTabKey, number>>;
+  lastTab?: TrackedTabKey | string;
+  lastAction?: string;
+  lastDevice?: string;
+  lastSeenAt?: string;
+  updatedAt?: string;
 }
 
 export interface GroupInviteConfig {
@@ -97,6 +154,8 @@ export interface Expense {
   createdAt: string;
   createdByUid?: string;
   createdByName?: string;
+  updatedAt?: string;
+  updatedByName?: string;
 }
 
 export interface SettlementPayment {
