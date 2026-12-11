@@ -324,7 +324,7 @@ export function ExpenseTrendGraph({
                       y1={tick.y}
                       x2={svgWidth - padRight}
                       y2={tick.y}
-                      stroke="#E7DEC9"
+                      stroke="var(--fm-chart-grid)"
                       strokeDasharray={tick.ratio === 0 ? undefined : '3 3'}
                       strokeWidth={1}
                     />
@@ -347,8 +347,8 @@ export function ExpenseTrendGraph({
                     <motion.path
                       key={`area-${granularity}-${referenceMonth}`}
                       d={areaPath}
-                      fill="#1B4D3E"
-                      fillOpacity={0.12}
+                      fill="var(--fm-chart-accent)"
+                      fillOpacity={0.14}
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
@@ -357,7 +357,7 @@ export function ExpenseTrendGraph({
                       key={`line-${granularity}-${referenceMonth}`}
                       d={linePath}
                       fill="none"
-                      stroke="#1B4D3E"
+                      stroke="var(--fm-chart-accent)"
                       strokeWidth={2.5}
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -394,8 +394,8 @@ export function ExpenseTrendGraph({
                         y={padTop}
                         width={slotWidth}
                         height={plotHeight}
-                        fill={isActive ? '#1B4D3E' : 'transparent'}
-                        fillOpacity={isActive ? 0.06 : 0}
+                        fill={isActive ? 'var(--fm-chart-accent)' : 'transparent'}
+                        fillOpacity={isActive ? 0.08 : 0}
                         rx={4}
                       />
 
@@ -417,12 +417,12 @@ export function ExpenseTrendGraph({
                           }}
                           fill={
                             point.total === 0
-                              ? '#E7DEC9'
+                              ? 'var(--fm-chart-grid)'
                               : isActive
-                                ? '#143B2F'
+                                ? 'var(--fm-chart-accent-strong)'
                                 : point.isCurrent
-                                  ? '#256652'
-                                  : '#1B4D3E'
+                                  ? 'var(--fm-chart-accent-current)'
+                                  : 'var(--fm-chart-accent)'
                           }
                           fillOpacity={point.total === 0 ? 0.85 : isActive ? 1 : 0.88}
                         />
@@ -431,8 +431,14 @@ export function ExpenseTrendGraph({
                           cx={x}
                           cy={y}
                           r={isActive ? 5.5 : point.total > 0 ? 4 : 2.5}
-                          fill={isActive ? '#143B2F' : point.total > 0 ? '#1B4D3E' : '#E7DEC9'}
-                          stroke="#FFFDF9"
+                          fill={
+                            isActive
+                              ? 'var(--fm-chart-accent-strong)'
+                              : point.total > 0
+                                ? 'var(--fm-chart-accent)'
+                                : 'var(--fm-chart-grid)'
+                          }
+                          stroke="var(--fm-chart-dot-stroke)"
                           strokeWidth={1.75}
                         />
                       )}

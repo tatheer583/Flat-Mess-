@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   createUserWithEmailAndPassword,
   EmailAuthProvider,
@@ -27,19 +35,45 @@ import {
   X,
 } from 'lucide-react';
 import { MotionConfig, motion } from 'motion/react';
-import { AdminPanelView } from './components/AdminPanelView';
-import { DishMethodModal } from './components/DishMethodModal';
-import {
-  ExpensesView,
-  type ExpensePrefillDraft,
-} from './components/ExpensesView';
-import { GroupSecurityView } from './components/GroupSecurityView';
+import type { ExpensePrefillDraft } from './components/ExpensesView';
 import { LoginView } from './components/LoginView';
-import { MenuRotaView } from './components/MenuRotaView';
-import { MessAssistantDrawer } from './components/MessAssistantDrawer';
-import { MonthSummaryView } from './components/MonthSummaryView';
-import { RemindersView } from './components/RemindersView';
+import { ThemeSwitcher } from './components/ThemeSwitcher';
 import { TodayView } from './components/TodayView';
+
+// Lazy-load secondary tabs & modals so initial boot and login stay ultra-lightweight
+const loadExpensesView = () => import('./components/ExpensesView');
+const loadMenuRotaView = () => import('./components/MenuRotaView');
+const loadMonthSummaryView = () => import('./components/MonthSummaryView');
+const loadRemindersView = () => import('./components/RemindersView');
+const loadGroupSecurityView = () => import('./components/GroupSecurityView');
+const loadAdminPanelView = () => import('./components/AdminPanelView');
+const loadDishMethodModal = () => import('./components/DishMethodModal');
+const loadMessAssistantDrawer = () => import('./components/MessAssistantDrawer');
+
+const ExpensesView = lazy(() =>
+  loadExpensesView().then((m) => ({ default: m.ExpensesView })),
+);
+const MenuRotaView = lazy(() =>
+  loadMenuRotaView().then((m) => ({ default: m.MenuRotaView })),
+);
+const MonthSummaryView = lazy(() =>
+  loadMonthSummaryView().then((m) => ({ default: m.MonthSummaryView })),
+);
+const RemindersView = lazy(() =>
+  loadRemindersView().then((m) => ({ default: m.RemindersView })),
+);
+const GroupSecurityView = lazy(() =>
+  loadGroupSecurityView().then((m) => ({ default: m.GroupSecurityView })),
+);
+const AdminPanelView = lazy(() =>
+  loadAdminPanelView().then((m) => ({ default: m.AdminPanelView })),
+);
+const DishMethodModal = lazy(() =>
+  loadDishMethodModal().then((m) => ({ default: m.DishMethodModal })),
+);
+const MessAssistantDrawer = lazy(() =>
+  loadMessAssistantDrawer().then((m) => ({ default: m.MessAssistantDrawer })),
+);
 import {
   logReminderDispatchApi,
   resetMessStateApi,
@@ -71,6 +105,7 @@ import {
   removeGroupMemberInFirestore,
   resetWorkspaceInFirestore,
   resolveUserFlatSession,
+  subscribeFlatAdminTracker,
   subscribeFlatInviteConfig,
   subscribeFlatWorkspace,
   toggleGroceryItemInFirestore,
@@ -88,6 +123,12 @@ import {
   loginIdentifierToAuthEmail,
 } from './lib/groupAuth';
 import { createInitialMessState } from './lib/seed';
+import {
+  applyThemeToDocument,
+  loadSavedTheme,
+  saveAndApplyTheme,
+  type AppTheme,
+} from './lib/theme';
 import { TRACKED_TAB_LABELS } from './lib/tracker';
 import type {
   ActivityLogEntry,
@@ -151,7 +192,17 @@ function createCleanEmptyState(todayIso: string): MessState {
 
 export default function App() {
   const [todayIso, setTodayIso] = useState(() => getTodayIso());
+  const [theme, setTheme] = useState<AppTheme>(() => loadSavedTheme());
   const [activeTab, setActiveTab] = useState<ActiveTab>('today');
+
+  useEffect(() => {
+    applyThemeToDocument(theme);
+  }, [theme]);
+
+  const handleChangeTheme = useCallback((next: AppTheme) => {
+    setTheme(next);
+    saveAndApplyTheme(next);
+  }, []);
   const [state, setState] = useState<MessState>(() =>
     createCleanEmptyState(getTodayIso()),
   );
@@ -357,8 +408,14 @@ export default function App() {
   }, []);
 
   // Resolve user's active flat membership and subscribe to live Firestore updates
+  // Keyed on user?.uid so background Firebase token refreshes never restart listeners
+  const userRef = useRef<User | null>(user);
+  userRef.current = user;
+  const userUid = user?.uid ?? null;
+
   useEffect(() => {
-    if (!user) return;
+    const activeUser = userRef.current;
+    if (!userUid || !activeUser) return;
 
     let cancelled = false;
     let unsubWorkspace: (() => void) | null = null;
@@ -367,7 +424,7 @@ export default function App() {
       setGroupLoading(true);
       setSessionOfflineError(null);
       try {
-        const resolution = await resolveUserFlatSession(user);
+        const resolution = await resolveUserFlatSession(activeUser);
         if (cancelled) return;
 
         if (resolution.offlineError) {
@@ -391,10 +448,19 @@ export default function App() {
         const resolvedFlatId = resolution.flatId;
         const resolvedMember = resolution.membership;
 
+        // Hydrate initial workspace immediately on frame 1 from flatSnap (cache or parallel fetch)
+        if (resolution.initialWorkspacePatch) {
+          setState((prev) => ({
+            ...prev,
+            ...resolution.initialWorkspacePatch,
+          }));
+        }
+
         setRevokedFlatId(undefined);
         setActiveFlatId(resolvedFlatId);
         setOwnerUid(resolution.ownerUid);
         setCurrentMember(resolvedMember);
+        setGroupLoading(false);
 
         const fallbackSeed = createCleanEmptyState(getTodayIso());
 
@@ -421,7 +487,7 @@ export default function App() {
           onMembersUpdate: (nextMembers) => {
             if (cancelled) return;
             setMembers(nextMembers);
-            const me = nextMembers.find((m) => m.uid === user.uid);
+            const me = nextMembers.find((m) => m.uid === userUid);
             if (!me || me.status !== 'active') {
               // Revoked or removed in real time by Admin
               if (unsubWorkspace) {
@@ -441,14 +507,6 @@ export default function App() {
             if (cancelled) return;
             setChatMessages(msgs);
           },
-          onActivityLogsUpdate: (logs) => {
-            if (cancelled) return;
-            setActivityLogs(logs);
-          },
-          onAnalyticsUpdate: (records) => {
-            if (cancelled) return;
-            setMemberAnalytics(records);
-          },
           onSyncStatusChange: (nextStatus) => {
             if (!cancelled) setSyncStatus(nextStatus);
           },
@@ -464,9 +522,6 @@ export default function App() {
               ? err.message
               : 'Unable to load your flat workspace.',
           );
-        }
-      } finally {
-        if (!cancelled) {
           setGroupLoading(false);
         }
       }
@@ -480,16 +535,47 @@ export default function App() {
         unsubWorkspace();
       }
     };
-  }, [user, sessionRefreshNonce]);
+  }, [userUid, sessionRefreshNonce]);
 
-  // Reactive admin-only subscription to `/flats/{flatId}/meta/invite`
-  // Handles live role changes without requiring a page reload.
+  // Silently prefetch secondary tab chunks during browser idle time after login
+  // so switching tabs feels 0ms instant while keeping initial login bundle tiny
+  useEffect(() => {
+    if (!activeFlatId) return;
+    const prefetchAll = () => {
+      void loadExpensesView();
+      void loadMonthSummaryView();
+      void loadGroupSecurityView();
+      void loadMenuRotaView();
+      void loadRemindersView();
+      void loadDishMethodModal();
+      void loadMessAssistantDrawer();
+      if (isAdmin) {
+        void loadAdminPanelView();
+      }
+    };
+    const timer = window.setTimeout(prefetchAll, 500);
+    return () => window.clearTimeout(timer);
+  }, [activeFlatId, isAdmin]);
+
+  // Reactive admin-only subscriptions (invite config + tracker logs/analytics)
+  // Regular flatmates never download Admin tracker collections on login
   useEffect(() => {
     if (!activeFlatId || !isAdmin) {
       setInviteConfig(null);
+      setActivityLogs([]);
+      setMemberAnalytics([]);
       return;
     }
-    return subscribeFlatInviteConfig(activeFlatId, setInviteConfig);
+    const unsubInvite = subscribeFlatInviteConfig(activeFlatId, setInviteConfig);
+    const unsubTracker = subscribeFlatAdminTracker({
+      flatId: activeFlatId,
+      onActivityLogsUpdate: setActivityLogs,
+      onAnalyticsUpdate: setMemberAnalytics,
+    });
+    return () => {
+      unsubInvite();
+      unsubTracker();
+    };
   }, [activeFlatId, isAdmin]);
 
   // Real Access Tracker: updates member's Last Seen & logs one real login event per browser session
@@ -534,6 +620,8 @@ export default function App() {
     }),
     [user, currentMember],
   );
+  const actorRef = useRef(actor);
+  actorRef.current = actor;
 
   const canChangePassword = useMemo(
     () =>
@@ -822,16 +910,17 @@ export default function App() {
   const navigateToTab = useCallback(
     (nextTab: ActiveTab) => {
       setActiveTab(nextTab);
-      if (!activeFlatId || !user || !currentMember || currentMember.status !== 'active') {
+      const currentActor = actorRef.current;
+      if (!activeFlatId || !currentActor.uid) {
         return;
       }
-      void trackMemberTabClickInFirestore(activeFlatId, actor, nextTab);
-      void recordActivityLogInFirestore(activeFlatId, actor, {
+      void trackMemberTabClickInFirestore(activeFlatId, currentActor, nextTab);
+      void recordActivityLogInFirestore(activeFlatId, currentActor, {
         action: 'tab_click',
         summary: `Opened ${TRACKED_TAB_LABELS[nextTab]} tab`,
       });
     },
-    [activeFlatId, user, currentMember, actor],
+    [activeFlatId],
   );
 
   const handleGoToLogExpense = () => {
@@ -1478,16 +1567,36 @@ export default function App() {
     }
   };
 
-  // --- GATE 1: Loading session ---
+  // --- GATE 1: Loading session (smooth responsive skeleton) ---
   if (!authReady || (user && groupLoading && !activeFlatId)) {
     return (
-      <div className="min-h-screen text-stone-800 flex items-center justify-center px-4">
-        <div className="fm-card px-6 py-4 flex items-center gap-3 text-sm font-medium">
-          <ShieldCheck
-            className="w-5 h-5 text-[#1B4D3E] animate-pulse"
-            aria-hidden="true"
-          />
-          <span>Opening your flat...</span>
+      <div className="min-h-screen text-stone-800 flex flex-col">
+        <div className="h-15 border-b border-[#E6DCC6] bg-[#FFFDF9]/85 backdrop-blur-md">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-full flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-xl fm-btn-primary inline-flex items-center justify-center">
+                <UtensilsCrossed className="w-4 h-4 text-white" aria-hidden="true" />
+              </span>
+              <span className="font-display text-lg font-bold text-stone-900">
+                Ghareeb Khana Mess
+              </span>
+            </div>
+            <div className="inline-flex items-center gap-2 text-xs font-medium text-stone-500">
+              <ShieldCheck
+                className="w-4 h-4 text-[#1B4D3E] animate-pulse"
+                aria-hidden="true"
+              />
+              <span>Loading...</span>
+            </div>
+          </div>
+        </div>
+        <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6 animate-pulse">
+          <div className="h-12 fm-card" />
+          <div className="h-72 fm-card" />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="h-44 fm-card" />
+            <div className="h-44 fm-card" />
+          </div>
         </div>
       </div>
     );
@@ -1538,6 +1647,8 @@ export default function App() {
       <MotionConfig reducedMotion="user">
         <LoginView
           stage={user ? 'needsGroup' : 'signedOut'}
+          theme={theme}
+          onChangeTheme={handleChangeTheme}
           signedInLabel={
             user
               ? `${user.displayName || formatLoginNameFromEmail(user.email)} (@${formatLoginNameFromEmail(user.email)})`
@@ -1615,6 +1726,14 @@ export default function App() {
             </nav>
 
             <div className="shrink-0 flex items-center gap-2">
+              <div className="hidden sm:block">
+                <ThemeSwitcher
+                  theme={theme}
+                  onChange={handleChangeTheme}
+                  compact
+                />
+              </div>
+
               <button
                 type="button"
                 onClick={() => navigateToTab('group')}
@@ -1670,28 +1789,37 @@ export default function App() {
             aria-label="Mobile navigation"
             className="md:hidden border-t border-[#EDE4D1] bg-[#FFFDF9]/95 overflow-x-auto"
           >
-            <div className="px-4 py-1.5 flex items-center gap-1.5 min-w-max">
-              {navItems.map((item) => {
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => navigateToTab(item.id)}
-                    aria-current={isActive ? 'page' : undefined}
-                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      isActive
-                        ? 'bg-[#1B4D3E] text-white shadow-2xs'
-                        : 'text-stone-600 hover:bg-[#F5EFE1]'
-                    }`}
-                  >
-                    {item.id === 'admin' ? (
-                      <Lock className="w-3 h-3" aria-hidden="true" />
-                    ) : null}
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
+            <div className="px-4 py-1.5 flex items-center justify-between gap-2 min-w-max">
+              <div className="flex items-center gap-1.5">
+                {navItems.map((item) => {
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => navigateToTab(item.id)}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        isActive
+                          ? 'bg-[#1B4D3E] text-white shadow-2xs'
+                          : 'text-stone-600 hover:bg-[#F5EFE1]'
+                      }`}
+                    >
+                      {item.id === 'admin' ? (
+                        <Lock className="w-3 h-3" aria-hidden="true" />
+                      ) : null}
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="sm:hidden shrink-0 pl-2">
+                <ThemeSwitcher
+                  theme={theme}
+                  onChange={handleChangeTheme}
+                  compact
+                />
+              </div>
             </div>
           </nav>
         </header>
@@ -1796,11 +1924,19 @@ export default function App() {
 
           <motion.div
             key={activeTab}
-            initial={{ opacity: 0, y: 6 }}
+            initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.09, ease: [0.16, 1, 0.3, 1] }}
           >
-            {activeTab === 'today' ? (
+            <Suspense
+              fallback={
+                <div className="space-y-4 animate-pulse">
+                  <div className="h-56 fm-card" />
+                  <div className="h-40 fm-card" />
+                </div>
+              }
+            >
+              {activeTab === 'today' ? (
               <TodayView
                 state={state}
                 todayIso={todayIso}
@@ -1885,6 +2021,8 @@ export default function App() {
                 members={members}
                 syncStatus={syncStatus}
                 canChangePassword={canChangePassword}
+                theme={theme}
+                onChangeTheme={handleChangeTheme}
                 onOpenAdminPanel={isAdmin ? () => navigateToTab('admin') : undefined}
                 onUpdateMyProfile={handleUpdateMyProfile}
                 onChangePassword={handleChangePassword}
@@ -1919,27 +2057,30 @@ export default function App() {
                 onUpdateInviteConfig={handleUpdateInviteConfig}
               />
             ) : null}
+            </Suspense>
           </motion.div>
         </main>
 
-        <DishMethodModal
-          dayMenu={
-            methodModalTarget
-              ? state.weeklyMenu.find((d) => d.day === methodModalTarget.dayKey) ?? null
-              : null
-          }
-          cookName={methodModalTarget?.cookName}
-          canEdit={isAdmin}
-          onClose={() => setMethodModalTarget(null)}
-          onSaveMethod={handleSaveDishMethod}
-        />
+        <Suspense fallback={null}>
+          {methodModalTarget ? (
+            <DishMethodModal
+              dayMenu={
+                state.weeklyMenu.find((d) => d.day === methodModalTarget.dayKey) ?? null
+              }
+              cookName={methodModalTarget.cookName}
+              canEdit={isAdmin}
+              onClose={() => setMethodModalTarget(null)}
+              onSaveMethod={handleSaveDishMethod}
+            />
+          ) : null}
 
-        <MessAssistantDrawer
-          state={state}
-          messages={chatMessages}
-          onAppendMessages={handleAppendChatMessages}
-          onClearMessages={handleClearChatMessages}
-        />
+          <MessAssistantDrawer
+            state={state}
+            messages={chatMessages}
+            onAppendMessages={handleAppendChatMessages}
+            onClearMessages={handleClearChatMessages}
+          />
+        </Suspense>
       </div>
     </MotionConfig>
   );
