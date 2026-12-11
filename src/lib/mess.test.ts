@@ -1173,3 +1173,19 @@ test('tracker analytics ranks most clicked tabs, builds per-member summary, and 
   assert.match(csv, /"Updated ""Chicken, 2kg"""/);
   assert.match(csv, /@tatheer/);
 });
+
+test('theme helper validates normal, gray, and dark themes with correct meta colors', async () => {
+  const { APP_THEMES, getThemeMetaColor, isValidAppTheme } = await import('./theme');
+
+  assert.deepEqual(
+    APP_THEMES.map((t) => t.id),
+    ['normal', 'gray', 'dark'],
+  );
+  assert.equal(isValidAppTheme('normal'), true);
+  assert.equal(isValidAppTheme('gray'), true);
+  assert.equal(isValidAppTheme('dark'), true);
+  assert.equal(isValidAppTheme('neon'), false);
+  assert.equal(getThemeMetaColor('normal'), '#F6F7F9');
+  assert.equal(getThemeMetaColor('gray'), '#E2E6EC');
+  assert.equal(getThemeMetaColor('dark'), '#0D1117');
+});

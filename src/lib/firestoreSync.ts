@@ -11,14 +11,20 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocFromCache,
   getDocs,
   increment,
+  limit,
   onSnapshot,
+  orderBy,
+  query,
   serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
   writeBatch,
+  type DocumentReference,
+  type DocumentSnapshot,
 } from 'firebase/firestore';
 import {
   createEphemeralFirebaseContext,
@@ -125,8 +131,51 @@ export interface FlatSessionResolution {
   flatId: string | null;
   membership: GroupMember | null;
   ownerUid: string | null;
+  initialWorkspacePatch?: Partial<MessState>;
   revokedFlatId?: string;
   offlineError?: string;
+}
+
+/**
+ * Cache-first Firestore read: returns immediately (< 5ms) from IndexedDB cache on
+ * returning devices while live `onSnapshot` listeners verify and refresh from server.
+ */
+async function getDocFast(ref: DocumentReference): Promise<DocumentSnapshot> {
+  try {
+    const cached = await getDocFromCache(ref);
+    if (cached.exists()) return cached;
+  } catch {
+    // Cache miss — fall through to network fetch
+  }
+  return getDoc(ref);
+}
+
+function mapFlatDataToWorkspacePatch(data: Record<string, unknown>): Partial<MessState> {
+  const patch: Partial<MessState> = {};
+  if (typeof data.flatName === 'string') patch.flatName = data.flatName;
+  if (typeof data.currency === 'string') patch.currency = data.currency;
+  if (typeof data.monthlyBudgetLimit === 'number') {
+    patch.monthlyBudgetLimit = data.monthlyBudgetLimit;
+  }
+  if (typeof data.rotaStartDate === 'string') {
+    patch.rotaStartDate = data.rotaStartDate;
+  }
+  if (Array.isArray(data.flatmates)) {
+    patch.flatmates = data.flatmates as Flatmate[];
+  }
+  if (Array.isArray(data.weeklyMenu)) {
+    patch.weeklyMenu = data.weeklyMenu as DayMenu[];
+  }
+  if (data.cookOverrides && typeof data.cookOverrides === 'object') {
+    patch.cookOverrides = data.cookOverrides as Record<string, string>;
+  }
+  if (data.mealAttendance && typeof data.mealAttendance === 'object') {
+    patch.mealAttendance = data.mealAttendance as MealAttendanceMap;
+  }
+  if (data.reminderConfig && typeof data.reminderConfig === 'object') {
+    patch.reminderConfig = data.reminderConfig as ReminderConfig;
+  }
+  return patch;
 }
 
 export async function syncUserProfile(
@@ -264,7 +313,7 @@ export async function resolveUserFlatSession(
 
   let profile: UserProfileRecord;
   try {
-    const userSnap = await getDoc(userRef);
+    const userSnap = await getDocFast(userRef);
     if (!userSnap.exists()) {
       // Brand new user (e.g., first Google Sign-In) — create profile when online
       profile = await syncUserProfile(user);
@@ -315,16 +364,20 @@ export async function resolveUserFlatSession(
   }
 
   try {
-    const memberSnap = await getDoc(
-      doc(db, 'flats', candidateFlatId, 'members', user.uid),
-    );
+    // Fetch membership and flat root in PARALLEL (cache-first for instant returning boot)
+    const memberRef = doc(db, 'flats', candidateFlatId, 'members', user.uid);
+    const flatRef = doc(db, 'flats', candidateFlatId);
+    const [memberSnap, flatSnap] = await Promise.all([
+      getDocFast(memberRef),
+      getDocFast(flatRef).catch(() => null),
+    ]);
 
     if (!memberSnap.exists()) {
       // Legacy workspace upgrade: if user owns this flat doc without a member record, bootstrap admin doc
       try {
-        const flatSnap = await getDoc(doc(db, 'flats', candidateFlatId));
-        if (flatSnap.exists() && flatSnap.data().ownerUid === user.uid) {
-          await setDoc(doc(db, 'flats', candidateFlatId, 'members', user.uid), {
+        const resolvedFlatSnap = flatSnap ?? (await getDoc(flatRef));
+        if (resolvedFlatSnap.exists() && resolvedFlatSnap.data().ownerUid === user.uid) {
+          await setDoc(memberRef, {
             uid: user.uid,
             username: profile.username.slice(0, 64),
             displayName: profile.displayName.slice(0, 100),
@@ -356,6 +409,9 @@ export async function resolveUserFlatSession(
               joinedAt: new Date().toISOString(),
             },
             ownerUid: user.uid,
+            initialWorkspacePatch: mapFlatDataToWorkspacePatch(
+              resolvedFlatSnap.data() as Record<string, unknown>,
+            ),
           };
         }
       } catch (legacyErr) {
@@ -393,8 +449,8 @@ export async function resolveUserFlatSession(
       };
     }
 
-    const flatSnap = await getDoc(doc(db, 'flats', candidateFlatId));
-    if (!flatSnap.exists()) {
+    const resolvedFlatSnap = flatSnap && flatSnap.exists() ? flatSnap : await getDoc(flatRef);
+    if (!resolvedFlatSnap.exists()) {
       return {
         profile,
         flatId: null,
@@ -403,11 +459,13 @@ export async function resolveUserFlatSession(
       };
     }
 
+    const flatData = resolvedFlatSnap.data() as Record<string, unknown>;
     return {
       profile,
       flatId: candidateFlatId,
       membership,
-      ownerUid: String(flatSnap.data().ownerUid ?? ''),
+      ownerUid: String(flatData.ownerUid ?? ''),
+      initialWorkspacePatch: mapFlatDataToWorkspacePatch(flatData),
     };
   } catch (error) {
     if (isOfflineOrUnavailableError(error)) {
@@ -913,9 +971,6 @@ export function subscribeFlatWorkspace(params: {
             typeof d.createdByUid === 'string' ? d.createdByUid : undefined,
           createdByName:
             typeof d.createdByName === 'string' ? d.createdByName : undefined,
-          updatedAt: d.updatedAt ? timestampToIso(d.updatedAt, '') : undefined,
-          updatedByName:
-            typeof d.updatedByName === 'string' ? d.updatedByName : undefined,
         };
       });
       msgs.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -928,7 +983,11 @@ export function subscribeFlatWorkspace(params: {
 
   const unsubActivityLogs = onActivityLogsUpdate
     ? onSnapshot(
-        collection(db, activityLogsPath),
+        query(
+          collection(db, activityLogsPath),
+          orderBy('createdAt', 'desc'),
+          limit(120),
+        ),
         (snapshot) => {
           const logs: ActivityLogEntry[] = snapshot.docs.map((docSnap) => {
             const d = docSnap.data();
@@ -953,7 +1012,7 @@ export function subscribeFlatWorkspace(params: {
             };
           });
           logs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          onActivityLogsUpdate(logs.slice(0, 200));
+          onActivityLogsUpdate(logs);
         },
         () => {
           // Graceful fallback if rules for activityLogs haven't been published yet
@@ -1033,6 +1092,116 @@ export function subscribeFlatWorkspace(params: {
     unsubMembers();
     unsubChat();
     unsubActivityLogs();
+    unsubAnalytics();
+  };
+}
+
+/**
+ * Admin-only tracker subscription: subscribes to capped recent `/activityLogs`
+ * and `/analytics` ONLY when the single Flat Admin is signed in, so regular
+ * flatmates never download Admin tracker data during login.
+ */
+export function subscribeFlatAdminTracker(params: {
+  flatId: string;
+  onActivityLogsUpdate: (logs: ActivityLogEntry[]) => void;
+  onAnalyticsUpdate: (records: MemberAnalyticsRecord[]) => void;
+}): () => void {
+  const { flatId, onActivityLogsUpdate, onAnalyticsUpdate } = params;
+  const activityLogsPath = `flats/${flatId}/activityLogs`;
+  const analyticsPath = `flats/${flatId}/analytics`;
+
+  const unsubLogs = onSnapshot(
+    query(
+      collection(db, activityLogsPath),
+      orderBy('createdAt', 'desc'),
+      limit(120),
+    ),
+    (snapshot) => {
+      const logs: ActivityLogEntry[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          action: (d.action as ActivityAction) || 'settings_update',
+          summary: String(d.summary ?? ''),
+          detail:
+            typeof d.detail === 'string' && d.detail ? d.detail : undefined,
+          actorUid: String(d.actorUid ?? ''),
+          actorName: String(d.actorName ?? 'Member'),
+          actorUsername:
+            typeof d.actorUsername === 'string' && d.actorUsername
+              ? d.actorUsername
+              : undefined,
+          device:
+            typeof d.device === 'string' && d.device ? d.device : undefined,
+          createdAt: timestampToIso(d.createdAt, new Date().toISOString()),
+        };
+      });
+      logs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onActivityLogsUpdate(logs);
+    },
+    () => {
+      // Graceful fallback
+    },
+  );
+
+  const unsubAnalytics = onSnapshot(
+    collection(db, analyticsPath),
+    (snapshot) => {
+      const records: MemberAnalyticsRecord[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data();
+        const rawTabs =
+          d.tabClicks && typeof d.tabClicks === 'object'
+            ? (d.tabClicks as Record<string, unknown>)
+            : {};
+        const tabClicks: Partial<Record<TrackedTabKey, number>> = {};
+        for (const key of [
+          'today',
+          'expenses',
+          'menu',
+          'month',
+          'reminders',
+          'group',
+          'admin',
+        ] as TrackedTabKey[]) {
+          if (typeof rawTabs[key] === 'number' && Number.isFinite(rawTabs[key])) {
+            tabClicks[key] = Math.max(0, Math.floor(rawTabs[key] as number));
+          }
+        }
+        return {
+          uid: typeof d.uid === 'string' ? d.uid : docSnap.id,
+          displayName:
+            typeof d.displayName === 'string' ? d.displayName : 'Member',
+          username:
+            typeof d.username === 'string' && d.username ? d.username : undefined,
+          loginCount:
+            typeof d.loginCount === 'number' && Number.isFinite(d.loginCount)
+              ? Math.max(0, Math.floor(d.loginCount))
+              : 0,
+          totalClicks:
+            typeof d.totalClicks === 'number' && Number.isFinite(d.totalClicks)
+              ? Math.max(0, Math.floor(d.totalClicks))
+              : 0,
+          totalActions:
+            typeof d.totalActions === 'number' && Number.isFinite(d.totalActions)
+              ? Math.max(0, Math.floor(d.totalActions))
+              : 0,
+          tabClicks,
+          lastTab: typeof d.lastTab === 'string' ? d.lastTab : undefined,
+          lastAction: typeof d.lastAction === 'string' ? d.lastAction : undefined,
+          lastDevice: typeof d.lastDevice === 'string' ? d.lastDevice : undefined,
+          lastSeenAt: d.lastSeenAt ? timestampToIso(d.lastSeenAt, '') : undefined,
+          updatedAt: d.updatedAt ? timestampToIso(d.updatedAt, '') : undefined,
+        };
+      });
+      onAnalyticsUpdate(records);
+    },
+    () => {
+      // Graceful fallback
+    },
+  );
+
+  return () => {
+    unsubLogs();
     unsubAnalytics();
   };
 }

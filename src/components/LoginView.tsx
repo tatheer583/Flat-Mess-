@@ -5,13 +5,11 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  KeyRound,
   Lock,
   LogIn,
   LogOut,
   ShieldCheck,
   UserPlus,
-  Users,
   UtensilsCrossed,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -23,11 +21,15 @@ import {
   validatePasswordStrength,
 } from '../lib/groupAuth';
 import { firebaseConfigStatus, firebaseProjectId } from '../lib/firebase';
+import type { AppTheme } from '../lib/theme';
+import { ThemeSwitcher } from './ThemeSwitcher';
 
 export type LoginStage = 'signedOut' | 'needsGroup';
 
 interface LoginViewProps {
   stage: LoginStage;
+  theme?: AppTheme;
+  onChangeTheme?: (next: AppTheme) => void;
   signedInLabel?: string;
   revokedFlatId?: string;
   busy: boolean;
@@ -73,6 +75,8 @@ function readInitialJoinParam(): string {
 
 export function LoginView({
   stage,
+  theme = 'normal',
+  onChangeTheme,
   signedInLabel,
   revokedFlatId,
   busy,
@@ -287,7 +291,12 @@ export function LoginView({
   const authActionsDisabled = busy || firebaseConfigStatus.productionDemoBlocked;
 
   return (
-    <div className="min-h-screen text-stone-900 flex flex-col justify-center px-4 py-12">
+    <div className="min-h-screen text-stone-900 flex flex-col justify-center px-4 py-10">
+      {onChangeTheme ? (
+        <div className="w-full max-w-4xl mx-auto flex justify-end mb-6">
+          <ThemeSwitcher theme={theme} onChange={onChangeTheme} />
+        </div>
+      ) : null}
       <div className="w-full max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
         {/* Left: Clean Editorial Brand Panel */}
         <motion.section
@@ -312,23 +321,8 @@ export function LoginView({
           </div>
 
           <p className="text-sm sm:text-base text-stone-600 leading-relaxed max-w-sm">
-            Daily cooking turns, weekly menu, groceries, and shared monthly bills — all in one private place for our flat.
+            Cooking turns, daily menu, groceries, and shared monthly bills — all in one private place.
           </p>
-
-          <div className="flex flex-wrap gap-2">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFFDF9] border border-[#E6DCC6] text-xs font-medium text-stone-700 shadow-2xs">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
-              <span>Members only</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFFDF9] border border-[#E6DCC6] text-xs font-medium text-stone-700 shadow-2xs">
-              <Users className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
-              <span>Live sync</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFFDF9] border border-[#E6DCC6] text-xs font-medium text-stone-700 shadow-2xs">
-              <KeyRound className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
-              <span>Personal login</span>
-            </span>
-          </div>
 
           {firebaseConfigStatus.hasPartialEnvConfig ? (
             <div

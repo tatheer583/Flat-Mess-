@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { copyTextToClipboard } from '../lib/clipboard';
-import { addDaysIso, formatDisplayDate, getMonthKeyFromIso } from '../lib/dates';
+import { formatDisplayDate, getMonthKeyFromIso } from '../lib/dates';
 import { toPublicAssetUrl } from '../lib/dishImages';
 import { calculateMonthlySummary, formatCurrency } from '../lib/expenses';
 import {
@@ -60,7 +60,6 @@ export function TodayView({
   onOpenMethod,
 }: TodayViewProps) {
   const [copiedGroup, setCopiedGroup] = useState(false);
-  const [copiedCook, setCopiedCook] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoFeedback, setPhotoFeedback] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
@@ -177,12 +176,6 @@ export function TodayView({
       channel: 'WhatsApp Copy',
     });
     window.setTimeout(() => setCopiedGroup(false), 2200);
-  };
-
-  const handleCopyCookAlert = async () => {
-    await copyTextToClipboard(personalAlertText);
-    setCopiedCook(true);
-    window.setTimeout(() => setCopiedCook(false), 2200);
   };
 
   const handleFileSelected = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -431,50 +424,40 @@ export function TodayView({
             </div>
 
             <div className="pt-2 flex flex-wrap items-center gap-2.5">
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.015 }}
-                whileTap={{ scale: 0.98 }}
-                onClick={handleCopyGroup}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl fm-btn-primary text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4D3E] whitespace-nowrap shrink-0 cursor-pointer min-h-[42px]"
-              >
-                {copiedGroup ? (
-                  <>
-                    <Check className="w-4 h-4" aria-hidden="true" />
-                    <span>Copied!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-4 h-4" aria-hidden="true" />
-                    <span>Copy Daily Update</span>
-                  </>
-                )}
-              </motion.button>
-
               <a
                 href={groupShareUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl fm-btn-secondary text-sm font-medium whitespace-nowrap shrink-0 min-h-[42px]"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl fm-btn-primary text-sm font-semibold whitespace-nowrap shrink-0 min-h-[42px]"
               >
                 <ExternalLink className="w-4 h-4" aria-hidden="true" />
-                <span>WhatsApp</span>
+                <span>WhatsApp Update</span>
+              </a>
+
+              <a
+                href={cookShareUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl fm-btn-secondary text-sm font-medium whitespace-nowrap shrink-0 min-h-[42px]"
+              >
+                <Bell className="w-4 h-4 text-[#1B4D3E]" aria-hidden="true" />
+                <span>Remind {cookName}</span>
               </a>
 
               <button
                 type="button"
-                onClick={handleCopyCookAlert}
+                onClick={handleCopyGroup}
                 className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl fm-btn-secondary text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer min-h-[42px]"
               >
-                {copiedCook ? (
+                {copiedGroup ? (
                   <>
                     <Check className="w-4 h-4 text-[#1B4D3E]" aria-hidden="true" />
                     <span>Copied!</span>
                   </>
                 ) : (
                   <>
-                    <Bell className="w-4 h-4" aria-hidden="true" />
-                    <span>Remind {cookName}</span>
+                    <Copy className="w-4 h-4" aria-hidden="true" />
+                    <span>Copy</span>
                   </>
                 )}
               </button>
@@ -567,8 +550,8 @@ export function TodayView({
           </div>
         </div>
 
-        {/* 4-Column Summary Strip separated by warm cream hairline dividers */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-[#E7DEC9] border-t border-[#E7DEC9]">
+        {/* Clean 3-Column Quick Summary Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-px bg-[#E7DEC9] border-t border-[#E7DEC9]">
           <div className="px-5 sm:px-6 py-4 space-y-0.5 bg-[#F5EFE1]">
             <span className="text-xs text-stone-500 block">Tomorrow&apos;s cook</span>
             <span className="text-sm font-semibold text-stone-900 block">
@@ -579,47 +562,29 @@ export function TodayView({
             </span>
           </div>
 
-          <div className="px-5 sm:px-6 py-4 space-y-0.5 bg-[#F5EFE1]">
+          <button
+            type="button"
+            onClick={() => onGoToTab('month')}
+            className="px-5 sm:px-6 py-4 space-y-0.5 bg-[#F5EFE1] hover:bg-[#EFE7D4] text-left transition-colors cursor-pointer"
+          >
             <span className="text-xs text-stone-500 block">This month spend</span>
             <span className="text-sm font-semibold font-mono tabular-nums text-stone-900 block">
               {formatCurrency(monthSummary.totalSpent, state.currency)}
             </span>
-            <span className="text-xs text-stone-500 block">
-              <span className="font-mono tabular-nums">{monthSummary.entryCount}</span> entries logged
+            <span className="text-xs text-[#1B4D3E] font-medium block">
+              {monthSummary.entryCount} bills · View summary →
             </span>
-          </div>
+          </button>
 
           <div className="px-5 sm:px-6 py-4 space-y-0.5 bg-[#F5EFE1]">
-            <span className="text-xs text-stone-500 block">Daily WhatsApp bot</span>
+            <span className="text-xs text-stone-500 block">Eating today</span>
             <span className="text-sm font-semibold font-mono tabular-nums text-stone-900 block">
-              {state.reminderConfig.enabled
-                ? state.reminderConfig.afternoonEnabled
-                  ? `${state.reminderConfig.morningTime || state.reminderConfig.dailyTime} & ${state.reminderConfig.afternoonTime || '16:00'}`
-                  : state.reminderConfig.morningTime || state.reminderConfig.dailyTime
-                : 'Paused'}
+              {eatingIdsToday.length} of {state.flatmates.length} flatmates
             </span>
-            <button
-              type="button"
-              onClick={() => onGoToTab('reminders')}
-              className="text-xs text-[#1B4D3E] hover:underline font-medium cursor-pointer"
-            >
-              Configure bot alerts
-            </button>
-          </div>
-
-          <div className="px-5 sm:px-6 py-4 space-y-0.5 bg-[#F5EFE1]">
-            <span className="text-xs text-stone-500 block">Direct cook ping</span>
-            <a
-              href={cookShareUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#1B4D3E] hover:underline"
-            >
-              <span>Message {cookName}</span>
-              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-            </a>
             <span className="text-xs text-stone-500 block">
-              <span className="font-mono tabular-nums">{state.flatmates.length}</span> cooks in rota
+              {pendingGroceryCount > 0
+                ? `${pendingGroceryCount} groceries needed`
+                : 'Shopping list clear'}
             </span>
           </div>
         </div>
@@ -683,164 +648,105 @@ export function TodayView({
         </section>
       ) : null}
 
-      {/* Rolling 7-Day Rota with Dish Thumbnails & WhatsApp Message Preview */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        <motion.section
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.16, delay: 0.03, ease: [0.16, 1, 0.3, 1] }}
-          className="lg:col-span-8 fm-card overflow-hidden"
-        >
-          <div className="px-6 py-4 fm-card-header flex items-center justify-between gap-4">
-            <div>
-              <h2 className="text-base font-semibold text-stone-900">
-                7-Day Cook Schedule
-              </h2>
-              <p className="text-xs text-stone-500">
-                Rotates daily across {state.flatmates.length} flatmates
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onGoToTab('menu')}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1B4D3E] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Utensils className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Edit menu</span>
-            </button>
+      {/* Clean Full-Width Rolling 7-Day Cook Schedule */}
+      <motion.section
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+        className="fm-card overflow-hidden"
+      >
+        <div className="px-6 py-4 fm-card-header flex items-center justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-stone-900">
+              7-Day Cook Schedule
+            </h2>
+            <p className="text-xs text-stone-500">
+              Rotates daily across {state.flatmates.length} flatmates
+            </p>
           </div>
+          <button
+            type="button"
+            onClick={() => onGoToTab('menu')}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1B4D3E] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Utensils className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Edit menu</span>
+          </button>
+        </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[#E7DEC9] text-xs font-medium text-stone-500 bg-[#F5EFE1]">
-                  <th className="py-2.5 pl-6 pr-3 whitespace-nowrap">Day</th>
-                  <th className="py-2.5 px-3 whitespace-nowrap">Cook &amp; Duty</th>
-                  <th className="py-2.5 px-3">Lunch</th>
-                  <th className="py-2.5 px-3">Dinner Dish</th>
-                  <th className="py-2.5 pl-3 pr-6 text-right whitespace-nowrap">Recipe</th>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-[#E7DEC9] text-xs font-medium text-stone-500 bg-[#F5EFE1]">
+                <th className="py-2.5 pl-6 pr-3 whitespace-nowrap">Day</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">Cook</th>
+                <th className="py-2.5 px-3">Lunch</th>
+                <th className="py-2.5 px-3">Dinner</th>
+                <th className="py-2.5 pl-3 pr-6 text-right whitespace-nowrap">Recipe</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E7DEC9] text-sm">
+              {rota.map((row) => (
+                <tr
+                  key={row.date}
+                  className={
+                    row.isToday
+                      ? 'bg-emerald-950/[0.04]'
+                      : 'hover:bg-[#F5EFE1]/70 transition-colors'
+                  }
+                >
+                  <td className="py-3 pl-6 pr-3 whitespace-nowrap align-middle">
+                    <div className="font-medium text-stone-900">
+                      {row.isToday
+                        ? 'Today'
+                        : row.isTomorrow
+                          ? 'Tomorrow'
+                          : row.weekdayName}
+                    </div>
+                    <div className="text-xs font-mono tabular-nums text-stone-500">
+                      {row.displayDate}
+                    </div>
+                  </td>
+                  <td className="py-3 px-3 whitespace-nowrap align-middle">
+                    <span className="font-semibold text-stone-900">
+                      {row.cook?.name ?? 'Unassigned'}
+                    </span>
+                    {row.isOverride ? (
+                      <span className="block text-xs text-amber-700">Swapped</span>
+                    ) : null}
+                  </td>
+                  <td className="py-3 px-3 text-stone-600 align-middle min-w-[140px]">
+                    {row.lunch}
+                  </td>
+                  <td className="py-3 px-3 text-stone-900 align-middle min-w-[170px]">
+                    <div className="flex items-center gap-3 group">
+                      <DishImage
+                        src={row.imageUrl}
+                        alt={row.dinner}
+                        dishTitle={row.dinner}
+                        compact
+                        className="w-12 h-9 rounded-lg object-cover shrink-0 border border-[#E7DEC9]"
+                      />
+                      <span className="font-medium block truncate">{row.dinner}</span>
+                    </div>
+                  </td>
+                  <td className="py-3 pl-3 pr-6 text-right align-middle whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => onOpenMethod(row.dayKey, row.cook?.name)}
+                      aria-label={`Recipe for ${row.weekdayName} ${row.dinner}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg fm-btn-secondary text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <ChefHat className="w-3.5 h-3.5 text-[#1B4D3E]" aria-hidden="true" />
+                      <span>Recipe</span>
+                    </button>
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E7DEC9] text-sm">
-                {rota.map((row) => (
-                  <tr
-                    key={row.date}
-                    className={
-                      row.isToday
-                        ? 'bg-emerald-950/[0.04]'
-                        : 'hover:bg-[#F5EFE1]/70 transition-colors'
-                    }
-                  >
-                    <td className="py-3 pl-6 pr-3 whitespace-nowrap align-middle">
-                      <div className="font-medium text-stone-900">
-                        {row.isToday
-                          ? 'Today'
-                          : row.isTomorrow
-                            ? 'Tomorrow'
-                            : row.weekdayName}
-                      </div>
-                      <div className="text-xs font-mono tabular-nums text-stone-500">
-                        {row.displayDate}
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 whitespace-nowrap align-middle">
-                      <span className="font-semibold text-stone-900">
-                        {row.cook?.name ?? 'Unassigned'}
-                      </span>
-                      {row.isOverride ? (
-                        <span className="block text-xs text-amber-700">Swapped</span>
-                      ) : null}
-                    </td>
-                    <td className="py-3 px-3 text-stone-600 align-middle min-w-[140px]">
-                      {row.lunch}
-                    </td>
-                    <td className="py-3 px-3 text-stone-900 align-middle min-w-[170px]">
-                      <div className="flex items-center gap-3 group">
-                        <DishImage
-                          src={row.imageUrl}
-                          alt={row.dinner}
-                          dishTitle={row.dinner}
-                          compact
-                          className="w-14 h-10 rounded-lg object-cover shrink-0 border border-[#E7DEC9] transition-transform duration-300 group-hover:scale-105"
-                        />
-                        <div className="min-w-0">
-                          <span className="font-medium block truncate">{row.dinner}</span>
-                          <span className="text-xs font-mono tabular-nums text-stone-500">
-                            {row.method.ingredients.length} items · {row.method.cookTime}
-                          </span>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="py-3 pl-3 pr-6 text-right align-middle whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => onOpenMethod(row.dayKey, row.cook?.name)}
-                        aria-label={`Method for ${row.weekdayName} ${row.dinner}`}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-[#1B4D3E] text-xs font-medium hover:bg-[#F5EFE1] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <ChefHat className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Method</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </motion.section>
-
-        {/* Formatted Daily WhatsApp Preview */}
-        <motion.section
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.16, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
-          className="lg:col-span-4 fm-card overflow-hidden"
-        >
-          <div className="px-6 py-4 fm-card-header flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-semibold text-stone-900">
-                WhatsApp Message
-              </h2>
-              <p className="text-xs text-stone-500">
-                Ready for {state.reminderConfig.groupName}
-              </p>
-            </div>
-          </div>
-
-          <div className="p-6 space-y-4">
-            <pre className="p-4 rounded-xl bg-[#F5EFE1] border border-[#E7DEC9] text-xs font-mono text-stone-800 whitespace-pre-wrap leading-relaxed">
-              {dailyWhatsAppText}
-            </pre>
-
-            <div className="flex items-center justify-between gap-3 text-xs text-stone-500">
-              <span>Includes tomorrow&apos;s handoff</span>
-              <span className="font-mono tabular-nums">
-                {addDaysIso(todayIso, 1)}
-              </span>
-            </div>
-
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.01 }}
-              whileTap={{ scale: 0.985 }}
-              onClick={handleCopyGroup}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-[#E7DEC9] bg-[#FFFDF9] text-stone-800 text-sm font-medium hover:bg-[#F5EFE1] transition-colors cursor-pointer min-h-[42px]"
-            >
-              {copiedGroup ? (
-                <>
-                  <Check className="w-4 h-4 text-[#1B4D3E]" aria-hidden="true" />
-                  <span>Copied to clipboard</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-4 h-4" aria-hidden="true" />
-                  <span>Copy daily message</span>
-                </>
-              )}
-            </motion.button>
-          </div>
-        </motion.section>
-      </div>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </motion.section>
     </div>
   );
 }

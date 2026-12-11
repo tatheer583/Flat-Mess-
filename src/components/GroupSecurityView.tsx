@@ -3,21 +3,18 @@ import {
   Check,
   CheckCircle2,
   Crown,
-  Database,
   Lock,
   LogOut,
   Plus,
   Shield,
   ShieldAlert,
-  ShieldCheck,
   ShoppingBasket,
   Trash2,
-  Wifi,
-  WifiOff,
 } from 'lucide-react';
-import { firebaseConfigStatus } from '../lib/firebase';
 import type { WorkspaceSyncStatus } from '../lib/firestoreSync';
 import { validatePasswordStrength } from '../lib/groupAuth';
+import type { AppTheme } from '../lib/theme';
+import { ThemeSwitcher } from './ThemeSwitcher';
 import {
   EXPENSE_CATEGORIES,
   type ExpenseCategory,
@@ -34,6 +31,8 @@ interface GroupSecurityViewProps {
   members: GroupMember[];
   syncStatus: WorkspaceSyncStatus;
   canChangePassword: boolean;
+  theme?: AppTheme;
+  onChangeTheme?: (next: AppTheme) => void;
   onOpenAdminPanel?: () => void;
   onUpdateMyProfile: (patch: {
     displayName?: string;
@@ -55,13 +54,13 @@ interface GroupSecurityViewProps {
 }
 
 export function GroupSecurityView({
-  flatId,
   ownerUid,
   state,
   currentMember,
   members,
-  syncStatus,
   canChangePassword,
+  theme = 'normal',
+  onChangeTheme,
   onOpenAdminPanel,
   onUpdateMyProfile,
   onChangePassword,
@@ -196,10 +195,6 @@ export function GroupSecurityView({
       {/* Header summary */}
       <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1B4D3E]">
-            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-            <span className="font-mono">{flatId}</span>
-          </div>
           <h1 className="text-2xl font-bold tracking-tight text-stone-900">
             Group &amp; Groceries
           </h1>
@@ -514,6 +509,20 @@ export function GroupSecurityView({
                 )}
               </button>
             </form>
+
+            {onChangeTheme ? (
+              <div className="px-6 py-4 border-t border-[#EDE4D1] flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="block text-xs font-semibold text-stone-900">
+                    App Theme
+                  </span>
+                  <span className="block text-[11px] text-stone-500">
+                    Choose Normal, Gray, or Dark mode
+                  </span>
+                </div>
+                <ThemeSwitcher theme={theme} onChange={onChangeTheme} />
+              </div>
+            ) : null}
           </section>
 
           {/* Change Password Card */}
@@ -619,61 +628,6 @@ export function GroupSecurityView({
               </form>
             </section>
           ) : null}
-
-          {/* Sync Status */}
-          <section className="fm-card overflow-hidden">
-            <div className="px-6 py-3.5 fm-card-header flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Database className="w-4 h-4 text-[#1B4D3E]" aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-stone-900">
-                  Sync Status
-                </h2>
-              </div>
-              <span
-                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
-                  syncStatus === 'live'
-                    ? 'bg-emerald-100 text-[#1B4D3E]'
-                    : syncStatus === 'syncing'
-                      ? 'bg-amber-100 text-amber-900'
-                      : 'bg-stone-200 text-stone-700'
-                }`}
-              >
-                {syncStatus === 'offline' ? (
-                  <WifiOff className="w-3 h-3" aria-hidden="true" />
-                ) : (
-                  <Wifi className="w-3 h-3" aria-hidden="true" />
-                )}
-                <span>
-                  {syncStatus === 'live'
-                    ? 'Live'
-                    : syncStatus === 'syncing'
-                      ? 'Syncing'
-                      : 'Offline'}
-                </span>
-              </span>
-            </div>
-
-            <dl className="px-6 py-3.5 space-y-1.5 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <dt className="text-stone-500">Project</dt>
-                <dd className="font-mono text-stone-800 truncate">
-                  {firebaseConfigStatus.config.projectId}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <dt className="text-stone-500">Mode</dt>
-                <dd
-                  className={`font-semibold ${
-                    firebaseConfigStatus.isDemoProject
-                      ? 'text-amber-700'
-                      : 'text-[#1B4D3E]'
-                  }`}
-                >
-                  {firebaseConfigStatus.isDemoProject ? 'Demo' : 'Live Production'}
-                </dd>
-              </div>
-            </dl>
-          </section>
         </div>
       </div>
     </div>
