@@ -33,6 +33,7 @@ import {
   formatGroupInviteWhatsAppMessage,
   formatMemberCredentialsWhatsAppMessage,
   generateInviteCode,
+  generateReplacementUsername,
   generateUniqueMemberPassword,
   loginIdentifierToAuthEmail,
   normalizeUsername,
@@ -95,7 +96,7 @@ interface AdminPanelViewProps {
     password: string;
     flatmateId?: string | null;
   }) => Promise<
-    { ok: true; username: string; displayName: string } | { ok: false; error: string }
+    { ok: true; username: string; displayName: string } | { ok: false; error: string; loginTaken?: boolean }
   >;
   onUpdateMemberStatus: (
     memberUid: string,
@@ -144,6 +145,7 @@ export function AdminPanelView({
   );
   const [showMemberPwd, setShowMemberPwd] = useState(true);
   const [createBusy, setCreateBusy] = useState(false);
+  const [replacementUsername, setReplacementUsername] = useState('');
   const [createError, setCreateError] = useState('');
   const [createdCreds, setCreatedCreds] = useState<CreatedCredentialCard | null>(
     null,
@@ -157,6 +159,7 @@ export function AdminPanelView({
   // Member, invite, flat rename & tracker state
   const [confirmRemoveUid, setConfirmRemoveUid] = useState<string | null>(null);
   const [showInviteCode, setShowInviteCode] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [inviteBusy, setInviteBusy] = useState(false);
 
@@ -278,19 +281,31 @@ export function AdminPanelView({
     }
   };
 
+  const linkedMember = members.find((member) =>
+    (selectedFlatmateId && member.flatmateId === selectedFlatmateId) ||
+    (memberUsername.trim() && member.username.toLowerCase() === memberUsername.trim().toLowerCase()),
+  );
+
   const handleSelectFlatmate = (fmId: string) => {
     setSelectedFlatmateId(fmId);
+    setCreatedCreds(null);
+    setReplacementUsername('');
+    setCreateError('');
+    setShowMemberPwd(false);
     const fm = state.flatmates.find((f) => f.id === fmId);
     if (fm) {
       setMemberName(fm.name);
       setMemberUsername(normalizeUsername(fm.name));
       setMemberPassword(generateUniqueMemberPassword());
-      setCreateError('');
+    } else {
+      setMemberName('');
+      setMemberUsername('');
+      setMemberPassword(generateUniqueMemberPassword());
     }
   };
 
-  const handleCreateMember = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleCreateMember = async (identifier: string) => {
+    if (createBusy || linkedMember) return;
     setCreateError('');
     setCreatedCreds(null);
 
@@ -298,7 +313,7 @@ export function AdminPanelView({
       setCreateError('Enter the flatmate name.');
       return;
     }
-    const idCheck = loginIdentifierToAuthEmail(memberUsername);
+    const idCheck = loginIdentifierToAuthEmail(identifier);
     if (!idCheck.ok) {
       setCreateError(idCheck.error);
       return;
@@ -318,12 +333,18 @@ export function AdminPanelView({
     try {
       const res = await onProvisionMember({
         displayName: memberName.trim(),
-        identifier: memberUsername.trim(),
+        identifier: identifier.trim(),
         password: savedPassword,
         flatmateId: selectedFlatmateId || null,
       });
       if (res.ok === false) {
-        setCreateError(res.error);
+        if (res.loginTaken) {
+          setReplacementUsername(generateReplacementUsername(memberName));
+          setShowMemberPwd(false);
+          setMemberPassword(generateUniqueMemberPassword());
+        } else {
+          setCreateError(res.error);
+        }
         return;
       }
       const createdItem: CreatedCredentialCard = {
@@ -332,6 +353,7 @@ export function AdminPanelView({
         password: savedPassword,
         phone: matchedPhone,
       };
+      setReplacementUsername('');
       setCreatedCreds(createdItem);
       setSessionCreatedList((prev) => [createdItem, ...prev]);
       setSelectedFlatmateId('');
@@ -430,9 +452,21 @@ export function AdminPanelView({
     }
   };
 
-  const handleCopyInvite = async () => {
-    if (!inviteWhatsAppMessage) return;
-    await copyTextToClipboard(inviteWhatsAppMessage);
+  const handleCopyInvite = async (existing = false) => {
+    if (!inviteConfig?.allowJoin || !inviteWhatsAppMessage) return;
+    const message = existing
+      ? formatGroupInviteWhatsAppMessage({
+          flatName: state.flatName,
+          flatId,
+          inviteCode: inviteConfig.inviteCode,
+          appUrl: appBaseUrl + '?join=' + encodeURIComponent(flatId) + '&existing=1',
+          adminName: currentMember.displayName,
+          existingLogin: memberUsername.trim(),
+        })
+      : inviteWhatsAppMessage;
+    const copied = await copyTextToClipboard(message);
+    setCopyFailed(!copied);
+    if (!copied) return;
     setCopiedInvite(true);
     window.setTimeout(() => setCopiedInvite(false), 2400);
   };
@@ -631,7 +665,10 @@ export function AdminPanelView({
             </div>
 
             <form
-              onSubmit={(e) => void handleCreateMember(e)}
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!replacementUsername) void handleCreateMember(memberUsername);
+              }}
               className="p-6 space-y-4"
             >
               {createError ? (
@@ -752,6 +789,7 @@ export function AdminPanelView({
                 </label>
                 <select
                   id="admin-pick-flatmate"
+                  disabled={createBusy}
                   value={selectedFlatmateId}
                   onChange={(e) => handleSelectFlatmate(e.target.value)}
                   className="w-full rounded-xl fm-input px-3 py-2 text-sm"
@@ -784,6 +822,7 @@ export function AdminPanelView({
                     type="text"
                     required
                     placeholder="e.g. Waqar"
+                    disabled={createBusy || !!linkedMember}
                     value={memberName}
                     onChange={(e) => setMemberName(e.target.value)}
                     className="w-full rounded-xl fm-input px-3 py-2 text-sm"
@@ -803,68 +842,106 @@ export function AdminPanelView({
                     required
                     placeholder="e.g. waqar"
                     value={memberUsername}
-                    onChange={(e) => setMemberUsername(e.target.value)}
+                    disabled={createBusy}
+                    onChange={(e) => {
+                      setMemberUsername(e.target.value);
+                      setReplacementUsername('');
+                      setCreateError('');
+                    }}
                     className="w-full rounded-xl fm-input px-3 py-2 text-sm font-mono"
                   />
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="admin-member-password"
-                    className="block text-xs font-medium text-stone-700"
-                  >
-                    Unique Password
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMemberPassword(generateUniqueMemberPassword());
-                      setShowMemberPwd(true);
-                    }}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B4D3E] hover:underline cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Generate New</span>
+              {linkedMember ? (
+                <div role="status" className="rounded-xl fm-card p-4 text-sm">
+                  {linkedMember.displayName} already has a login in this flat (@{linkedMember.username}).{' '}
+                  {linkedMember.status === 'active'
+                    ? 'Choose Sign in and use the existing password.'
+                    : 'Restore access in Member Access before signing in.'}
+                </div>
+              ) : replacementUsername ? (
+                <div role="status" className="rounded-xl fm-card p-4 space-y-3 text-sm">
+                  <p><strong>{memberUsername}</strong> is still registered with Firebase. Removing a member from the flat keeps their login.</p>
+                  {inviteConfig?.allowJoin ? (
+                    <>
+                      <p>If this is {memberName}’s login, send them an invite to join with their current password.</p>
+                      <button type="button" className="rounded-xl fm-btn-primary px-4 py-2"
+                        disabled={createBusy} onClick={() => void handleCopyInvite(true)}>
+                        {copiedInvite ? 'Invite copied' : 'Copy invite for existing login'}
+                      </button>
+                      {copyFailed && <p>Copy failed. Share the group ID and invite passcode from the invite section.</p>}
+                    </>
+                  ) : (
+                    <p>Check that group invites are enabled before inviting an existing account.</p>
+                  )}
+                  <p>If they lost their password or this login belongs to someone else, create a new login for {memberName}. Their rota and expenses stay with the selected flatmate.</p>
+                  <button type="button" disabled={createBusy}
+                    className="rounded-xl fm-btn-primary px-4 py-2 disabled:opacity-50"
+                    onClick={() => void handleCreateMember(replacementUsername)}>
+                    {createBusy ? 'Creating login...' : 'Create new login as ' + replacementUsername}
                   </button>
                 </div>
-                <div className="relative">
-                  <input
-                    id="admin-member-password"
-                    type={showMemberPwd ? 'text' : 'password'}
-                    required
-                    placeholder="Min 8 chars, letters + numbers"
-                    value={memberPassword}
-                    onChange={(e) => setMemberPassword(e.target.value)}
-                    className="w-full rounded-xl fm-input pl-3.5 pr-11 py-2 text-sm font-mono"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowMemberPwd((v) => !v)}
-                    aria-label={showMemberPwd ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-stone-500 hover:text-stone-800 cursor-pointer"
-                  >
-                    {showMemberPwd ? (
-                      <EyeOff className="w-4 h-4" aria-hidden="true" />
-                    ) : (
-                      <Eye className="w-4 h-4" aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
-                <p className="text-[11px] text-stone-500">
-                  Created as a regular <strong>Member</strong> (Admin access stays yours only).
-                </p>
-              </div>
+              ) : (
+                <fieldset disabled={createBusy} className="space-y-4 min-w-0">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="admin-member-password"
+                        className="block text-xs font-medium text-stone-700"
+                      >
+                        Unique Password
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMemberPassword(generateUniqueMemberPassword());
+                          setShowMemberPwd(true);
+                        }}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B4D3E] hover:underline cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Generate New</span>
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <input
+                        id="admin-member-password"
+                        type={showMemberPwd ? 'text' : 'password'}
+                        required
+                        placeholder="Min 8 chars, letters + numbers"
+                        value={memberPassword}
+                        onChange={(e) => setMemberPassword(e.target.value)}
+                        className="w-full rounded-xl fm-input pl-3.5 pr-11 py-2 text-sm font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowMemberPwd((v) => !v)}
+                        aria-label={showMemberPwd ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-stone-500 hover:text-stone-800 cursor-pointer"
+                      >
+                        {showMemberPwd ? (
+                          <EyeOff className="w-4 h-4" aria-hidden="true" />
+                        ) : (
+                          <Eye className="w-4 h-4" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-stone-500">
+                      Created as a regular <strong>Member</strong> (Admin access stays yours only).
+                    </p>
+                  </div>
 
-              <button
-                type="submit"
-                disabled={createBusy}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl fm-btn-primary py-2.5 px-4 text-sm font-semibold disabled:opacity-50 cursor-pointer"
-              >
-                <UserPlus className="w-4 h-4" aria-hidden="true" />
-                <span>{createBusy ? 'Creating Login...' : 'Create Member Login'}</span>
-              </button>
+                  <button
+                    type="submit"
+                    disabled={createBusy}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl fm-btn-primary py-2.5 px-4 text-sm font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    <UserPlus className="w-4 h-4" aria-hidden="true" />
+                    <span>{createBusy ? 'Creating Login...' : 'Create Member Login'}</span>
+                  </button>
+                </fieldset>
+              )}
             </form>
           </section>
 
@@ -876,7 +953,7 @@ export function AdminPanelView({
                   Member Access ({members.length})
                 </h2>
                 <p className="text-xs text-stone-500">
-                  Pause or remove a flatmate&apos;s login anytime
+                  Pause access to restore it later. Removing a member keeps their Firebase login.
                 </p>
               </div>
               <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 text-[11px] font-semibold">

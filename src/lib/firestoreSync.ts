@@ -28,9 +28,8 @@ import {
   type DocumentReference,
   type DocumentSnapshot,
 } from 'firebase/firestore';
+import { createEphemeralFirebaseContext, db } from './firestoreClient';
 import {
-  createEphemeralFirebaseContext,
-  db,
   formatAuthErrorMessage,
   formatFirestoreErrorMessage,
   handleFirestoreError,
@@ -1384,6 +1383,9 @@ export async function provisionGroupMemberAccount(params: {
       displayName: cleanName,
     };
   } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'auth/email-already-in-use') {
+      throw error;
+    }
     throw new Error(formatAuthErrorMessage(error));
   } finally {
     await firebaseSignOut(secondaryAuth).catch(() => {});

@@ -107,7 +107,9 @@ export function LoginView({
   const [joinInviteCode, setJoinInviteCode] = useState('');
   const [joinDisplayName, setJoinDisplayName] = useState('');
   const [joinLoginId, setJoinLoginId] = useState('');
-  const [existingAccount, setExistingAccount] = useState(false);
+  const [existingAccount, setExistingAccount] = useState(() =>
+    Boolean(initialJoinId) && new URLSearchParams(window.location.search).get('existing') === '1',
+  );
   const [joinPassword, setJoinPassword] = useState('');
   const [joinConfirmPassword, setJoinConfirmPassword] = useState('');
   const [showJoinPwd, setShowJoinPwd] = useState(false);

@@ -32,6 +32,15 @@ export function normalizeUsername(raw: string): string {
     .replace(/[^a-z0-9._-]/g, '');
 }
 
+export function generateReplacementUsername(displayName: string): string {
+  const base = normalizeUsername(displayName)
+    .replace(/^[^a-z0-9]+/, '')
+    .slice(0, 25)
+    .replace(/[^a-z0-9]+$/, '') || 'member';
+  const suffix = generateInviteCode().slice(-4).toLowerCase();
+  return base + '.' + suffix;
+}
+
 export function loginIdentifierToAuthEmail(
   rawIdentifier: string,
   domain: string = getAuthEmailDomain(),
@@ -296,16 +305,19 @@ export function formatGroupInviteWhatsAppMessage(params: {
   inviteCode: string;
   appUrl: string;
   adminName: string;
+  existingLogin?: string;
 }): string {
   return [
     `*${params.flatName} — Member Access Invite*`,
     `Invited by: ${params.adminName}`,
     '',
     `1. Open Flat Mess: ${params.appUrl}`,
-    '2. Tap *"Join Group"*',
+    '2. Tap *"Join with invite"*',
     `3. Flat Group ID: *${params.flatId}*`,
     `4. Invite Passcode: *${params.inviteCode}*`,
-    '5. Choose your own Login Name & Password',
+    params.existingLogin
+      ? '5. Select *I already have a login* and enter ' + params.existingLogin + ' with your current password.'
+      : '5. Choose a new login or select *I already have a login* to use your current password.',
     '',
     '_Keep this invite passcode inside our flat group only._',
   ].join('\n');

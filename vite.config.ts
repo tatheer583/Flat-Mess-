@@ -60,7 +60,6 @@ export default defineConfig(() => {
         output: {
           codeSplitting: {
             groups: [
-              { name: 'vendor-firebase', test: /node_modules[\\/]firebase/ },
               { name: 'vendor-motion', test: /node_modules[\\/](motion|framer-motion)/ },
               { name: 'vendor-icons', test: /node_modules[\\/]lucide-react/ },
               { name: 'vendor-react', test: /node_modules[\\/](react|react-dom)[\\/]/ },

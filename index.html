@@ -28,6 +28,8 @@
     <link
       href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:ital,wght@0,400..700;1,400..700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
     <script>
       (function () {
@@ -45,7 +47,7 @@
     </script>
   </head>
   <body class="bg-[#FBF6EB] text-stone-900 antialiased selection:bg-emerald-900/15 selection:text-emerald-950">
-    <div id="root"></div>
+    <div id="root"><div role="status" style="padding:1rem;font:600 1rem system-ui">Loading Ghareeb Khana Mess...</div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

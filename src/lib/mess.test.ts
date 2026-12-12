@@ -792,6 +792,17 @@ test('groupAuth normalizes login names, validates passwords, and enforces RBAC',
   });
   assert.match(inviteText, /flat-4b-mess/);
   assert.match(inviteText, new RegExp(code));
+  const returningInvite = formatGroupInviteWhatsAppMessage({
+    flatName: 'Test flat',
+    flatId: 'flat-4b-mess',
+    inviteCode: code,
+    appUrl: 'https://example.org/?join=flat-4b-mess&existing=1',
+    adminName: 'Admin',
+    existingLogin: 'returning.member',
+  });
+  assert.match(returningInvite, /I already have a login/);
+  assert.match(returningInvite, /returning\.member with your current password/);
+  assert.match(returningInvite, /existing=1/);
 });
 
 test('recorded settlement payments reduce balances and clear remaining transfers', () => {
@@ -1205,4 +1216,13 @@ test('theme helper validates normal, gray, and dark themes with correct meta col
   assert.equal(getThemeMetaColor('normal'), '#F6F7F9');
   assert.equal(getThemeMetaColor('gray'), '#E2E6EC');
   assert.equal(getThemeMetaColor('dark'), '#0D1117');
+});
+
+test('replacement logins stay valid for removed members and long or non-Latin names', async () => {
+  const { generateReplacementUsername, loginIdentifierToAuthEmail } = await import('./groupAuth');
+  for (const name of ['M Imran', 'Waqar', 'A'.repeat(100), '---', '123']) {
+    const username = generateReplacementUsername(name);
+    assert.equal(loginIdentifierToAuthEmail(username).ok, true);
+    assert.match(username, /\.[a-z0-9]{4}$/);
+  }
 });

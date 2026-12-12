@@ -88,37 +88,7 @@ import {
   googleAuthProvider,
 } from './lib/firebase';
 import { formatCurrency } from './lib/expenses';
-import {
-  addChatMessageInFirestore,
-  addExpenseInFirestore,
-  addGroceryItemInFirestore,
-  addSettlementPaymentInFirestore,
-  clearChatMessagesInFirestore,
-  createFlatGroupInFirestore,
-  deleteExpenseInFirestore,
-  deleteGroceryItemInFirestore,
-  deleteSettlementPaymentInFirestore,
-  joinFlatGroupInFirestore,
-  mergeWorkspaceBackupInFirestore,
-  provisionGroupMemberAccount,
-  recordActivityLogInFirestore,
-  removeGroupMemberInFirestore,
-  resetWorkspaceInFirestore,
-  resolveUserFlatSession,
-  subscribeFlatAdminTracker,
-  subscribeFlatInviteConfig,
-  subscribeFlatWorkspace,
-  toggleGroceryItemInFirestore,
-  touchMemberPresenceInFirestore,
-  trackMemberLoginInFirestore,
-  trackMemberTabClickInFirestore,
-  updateExpenseInFirestore,
-  updateGroupMemberInFirestore,
-  updateInviteConfigInFirestore,
-  setCookingPaused,
-  updateWorkspaceInFirestore,
-  type WorkspaceSyncStatus,
-} from './lib/firestoreSync';
+import type { WorkspaceSyncStatus } from './lib/firestoreSync';
 import {
   formatLoginNameFromEmail,
   loginIdentifierToAuthEmail,
@@ -191,6 +161,20 @@ function createCleanEmptyState(todayIso: string): MessState {
   };
 }
 
+// Overlap the database download with authentication. This hint contains no account data.
+const WORKSPACE_HINT = 'gkm-workspace-used';
+function warmWorkspace() {
+  void import('./lib/firestoreSync').catch(() => {
+    // The session loader handles a failed download and offers a retry.
+  });
+}
+
+try {
+  if (localStorage.getItem(WORKSPACE_HINT)) warmWorkspace();
+} catch {
+  // Private browsing may restrict storage.
+}
+
 export default function App() {
   const [todayIso, setTodayIso] = useState(() => getTodayIso());
   const [theme, setTheme] = useState<AppTheme>(() => loadSavedTheme());
@@ -218,6 +202,7 @@ export default function App() {
     useState<ExpensePrefillDraft | null>(null);
 
   // Auth & Group session state
+  const [workspace, setWorkspace] = useState<typeof import('./lib/firestoreSync') | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [groupLoading, setGroupLoading] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -391,6 +376,12 @@ export default function App() {
   // Listen to Firebase Auth state changes
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (nextUser) => {
+      try {
+        if (nextUser) localStorage.setItem(WORKSPACE_HINT, '1');
+        else localStorage.removeItem(WORKSPACE_HINT);
+      } catch {
+        // The hint is optional.
+      }
       setUser(nextUser);
       setAuthReady(true);
       if (!nextUser) {
@@ -428,7 +419,16 @@ export default function App() {
       setGroupLoading(true);
       setSessionOfflineError(null);
       try {
-        const resolution = await resolveUserFlatSession(activeUser);
+        const sync = await import('./lib/firestoreSync').catch(() => null);
+        if (!sync) {
+          if (!cancelled) {
+            setSessionOfflineError('Could not download the workspace. Check your connection and retry.');
+            setGroupLoading(false);
+          }
+          return;
+        }
+        if (cancelled) return;
+        const resolution = await sync.resolveUserFlatSession(activeUser);
         if (cancelled) return;
 
         if (resolution.offlineError) {
@@ -461,6 +461,7 @@ export default function App() {
         }
 
         setRevokedFlatId(undefined);
+        setWorkspace(sync);
         setActiveFlatId(resolvedFlatId);
         setOwnerUid(resolution.ownerUid);
         setCurrentMember(resolvedMember);
@@ -468,7 +469,7 @@ export default function App() {
 
         const fallbackSeed = createCleanEmptyState(getTodayIso());
 
-        unsubWorkspace = subscribeFlatWorkspace({
+        unsubWorkspace = sync.subscribeFlatWorkspace({
           flatId: resolvedFlatId,
           fallbackState: fallbackSeed,
           onWorkspaceUpdate: (patch, nextOwnerUid) => {
@@ -541,37 +542,16 @@ export default function App() {
     };
   }, [userUid, sessionRefreshNonce]);
 
-  // Silently prefetch secondary tab chunks during browser idle time after login
-  // so switching tabs feels 0ms instant while keeping initial login bundle tiny
+  // Subscribe to admin data only while the admin panel is visible.
   useEffect(() => {
-    if (!activeFlatId) return;
-    const prefetchAll = () => {
-      void loadExpensesView();
-      void loadMonthSummaryView();
-      void loadGroupSecurityView();
-      void loadMenuRotaView();
-      void loadRemindersView();
-      void loadDishMethodModal();
-      void loadMessAssistantDrawer();
-      if (isAdmin) {
-        void loadAdminPanelView();
-      }
-    };
-    const timer = window.setTimeout(prefetchAll, 500);
-    return () => window.clearTimeout(timer);
-  }, [activeFlatId, isAdmin]);
-
-  // Reactive admin-only subscriptions (invite config + tracker logs/analytics)
-  // Regular flatmates never download Admin tracker collections on login
-  useEffect(() => {
-    if (!activeFlatId || !isAdmin) {
+    if (!workspace || !activeFlatId || !isAdmin || activeTab !== 'admin') {
       setInviteConfig(null);
       setActivityLogs([]);
       setMemberAnalytics([]);
       return;
     }
-    const unsubInvite = subscribeFlatInviteConfig(activeFlatId, setInviteConfig);
-    const unsubTracker = subscribeFlatAdminTracker({
+    const unsubInvite = workspace.subscribeFlatInviteConfig(activeFlatId, setInviteConfig);
+    const unsubTracker = workspace.subscribeFlatAdminTracker({
       flatId: activeFlatId,
       onActivityLogsUpdate: setActivityLogs,
       onAnalyticsUpdate: setMemberAnalytics,
@@ -580,14 +560,14 @@ export default function App() {
       unsubInvite();
       unsubTracker();
     };
-  }, [activeFlatId, isAdmin]);
+  }, [workspace, activeFlatId, isAdmin, activeTab]);
 
   // Real Access Tracker: updates member's Last Seen & logs one real login event per browser session
   useEffect(() => {
-    if (!activeFlatId || !user || !currentMember || currentMember.status !== 'active') {
+    if (!workspace || !activeFlatId || !user || !currentMember || currentMember.status !== 'active') {
       return;
     }
-    void touchMemberPresenceInFirestore(activeFlatId, user.uid);
+    void workspace.touchMemberPresenceInFirestore(activeFlatId, user.uid);
     const sessionKey = `gkm-access-logged:${activeFlatId}:${user.uid}`;
     let alreadyLogged = false;
     try {
@@ -604,14 +584,14 @@ export default function App() {
         displayName: currentMember.displayName,
         username: currentMember.username,
       };
-      void trackMemberLoginInFirestore(activeFlatId, loginActor);
-      void recordActivityLogInFirestore(activeFlatId, loginActor, {
+      void workspace.trackMemberLoginInFirestore(activeFlatId, loginActor);
+      void workspace.recordActivityLogInFirestore(activeFlatId, loginActor, {
         action: 'login',
         summary: `${currentMember.displayName} signed in`,
         detail: `@${currentMember.username} opened workspace`,
       });
     }
-  }, [activeFlatId, user, currentMember?.uid, currentMember?.status]);
+  }, [workspace, activeFlatId, user, currentMember?.uid, currentMember?.status]);
 
   const actor = useMemo(
     () => ({
@@ -684,6 +664,7 @@ export default function App() {
         setAuthError(parsed.error);
         return;
       }
+      warmWorkspace();
       await signInWithEmailAndPassword(auth, parsed.email, params.password);
     } catch (err) {
       setAuthError(formatAuthErrorMessage(err));
@@ -698,6 +679,7 @@ export default function App() {
     setAuthError('');
     setAuthNotice('');
     try {
+      warmWorkspace();
       await signInWithPopup(auth, googleAuthProvider);
     } catch (err) {
       const code =
@@ -784,6 +766,7 @@ export default function App() {
         }
       }
 
+      const { joinFlatGroupInFirestore } = await import('./lib/firestoreSync');
       await joinFlatGroupInFirestore({
         user: targetUser,
         rawFlatId: params.flatId,
@@ -843,6 +826,7 @@ export default function App() {
       }
 
       const seedSource = createInitialMessState(todayIso);
+      const { createFlatGroupInFirestore } = await import('./lib/firestoreSync');
       const created = await createFlatGroupInFirestore({
         user: targetUser,
         rawFlatId: params.flatId,
@@ -919,661 +903,17 @@ export default function App() {
     (nextTab: ActiveTab) => {
       setActiveTab(nextTab);
       const currentActor = actorRef.current;
-      if (!activeFlatId || !currentActor.uid) {
+      if (!workspace || !activeFlatId || !currentActor.uid) {
         return;
       }
-      void trackMemberTabClickInFirestore(activeFlatId, currentActor, nextTab);
-      void recordActivityLogInFirestore(activeFlatId, currentActor, {
+      void workspace.trackMemberTabClickInFirestore(activeFlatId, currentActor, nextTab);
+      void workspace.recordActivityLogInFirestore(activeFlatId, currentActor, {
         action: 'tab_click',
         summary: `Opened ${TRACKED_TAB_LABELS[nextTab]} tab`,
       });
     },
-    [activeFlatId],
+    [workspace, activeFlatId],
   );
-
-  const handleGoToLogExpense = () => {
-    navigateToTab('expenses');
-    setFocusFormSignal((n) => n + 1);
-  };
-
-  const handleSwapCook = async (date: string, flatmateId: string | null) => {
-    if (!activeFlatId) return;
-    const prev = stateRef.current;
-    const nextOverrides = { ...prev.cookOverrides };
-    if (flatmateId) {
-      nextOverrides[date] = flatmateId;
-    } else {
-      delete nextOverrides[date];
-    }
-    setState({ ...prev, cookOverrides: nextOverrides });
-    const ok = await runOfflineSafeWrite(
-      () => updateWorkspaceInFirestore(activeFlatId, { cookOverrides: nextOverrides }),
-      'Failed to save cook swap.',
-    );
-    if (!ok) {
-      setState(prev);
-      return;
-    }
-    const targetName = flatmateId
-      ? stateRef.current.flatmates.find((f) => f.id === flatmateId)?.name ?? 'Flatmate'
-      : null;
-    void recordActivityLogInFirestore(activeFlatId, actor, {
-      action: 'cook_swap',
-      summary: targetName
-        ? `Swapped cook for ${date} to ${targetName}`
-        : `Reset cook override for ${date}`,
-    });
-  };
-
-  const handleToggleAttendance = async (
-    dateIso: string,
-    flatmateId: string,
-    eating: boolean,
-  ) => {
-    if (!activeFlatId) return;
-    const prev = stateRef.current;
-    const prevMap = prev.mealAttendance ?? {};
-    const nextDay = { ...(prevMap[dateIso] ?? {}), [flatmateId]: eating };
-    const nextAttendance = { ...prevMap, [dateIso]: nextDay };
-    setState({ ...prev, mealAttendance: nextAttendance });
-    const ok = await runOfflineSafeWrite(
-      () => updateWorkspaceInFirestore(activeFlatId, { mealAttendance: nextAttendance }),
-      'Failed to update meal attendance.',
-    );
-    if (!ok) {
-      setState(prev);
-      return;
-    }
-    const memberName =
-      stateRef.current.flatmates.find((f) => f.id === flatmateId)?.name ?? 'Member';
-    void recordActivityLogInFirestore(activeFlatId, actor, {
-      action: 'attendance_toggle',
-      summary: `Marked ${memberName} as ${eating ? 'Eating' : 'Out'}`,
-      detail: `Meal attendance for ${dateIso}`,
-    });
-  };
-
-  const handleAddExpense = async (
-    payload: Omit<Expense, 'id' | 'createdAt'>,
-  ): Promise<boolean> => {
-    if (!activeFlatId) return false;
-    const ok = await runOfflineSafeWrite(
-      () => addExpenseInFirestore(activeFlatId, actor, payload),
-      'Failed to add expense.',
-    );
-    if (ok) {
-      const curr = stateRef.current.currency;
-      const payerName =
-        stateRef.current.flatmates.find((f) => f.id === payload.paidById)?.name ??
-        'Flatmate';
-      void recordActivityLogInFirestore(activeFlatId, actor, {
-        action: 'expense_add',
-        summary: `Added ${payload.description} (${formatCurrency(payload.amount, curr)})`,
-        detail: `Paid by ${payerName} · ${payload.category} · Split among ${payload.splitBetweenIds.length}`,
-      });
-    }
-    return ok;
-  };
-
-  const handleUpdateExpense = async (
-    id: string,
-    payload: Omit<Expense, 'id' | 'createdAt'>,
-  ): Promise<boolean> => {
-    if (!activeFlatId) return false;
-    const prevExp = stateRef.current.expenses.find((e) => e.id === id);
-    const ok = await runOfflineSafeWrite(
-      () => updateExpenseInFirestore(activeFlatId, id, payload, actor.displayName),
-      'Failed to update expense.',
-    );
-    if (ok) {
-      const curr = stateRef.current.currency;
-      const priceNote =
-        prevExp && prevExp.amount !== payload.amount
-          ? `Price updated: ${formatCurrency(prevExp.amount, curr)} → ${formatCurrency(payload.amount, curr)}`
-          : `Amount: ${formatCurrency(payload.amount, curr)} · ${payload.category}`;
-      void recordActivityLogInFirestore(activeFlatId, actor, {
-        action: 'expense_edit',
-        summary: `Updated ${payload.description}`,
-        detail: priceNote,
-      });
-    }
-    return ok;
-  };
-
-  const handleDeleteExpense = async (id: string): Promise<boolean> => {
-    if (!activeFlatId) return false;
-    const prevExp = stateRef.current.expenses.find((e) => e.id === id);
-    const ok = await runOfflineSafeWrite(
-      () => deleteExpenseInFirestore(activeFlatId, id),
-      'Failed to delete expense.',
-    );
-    if (ok && prevExp) {
-      const curr = stateRef.current.currency;
-      void recordActivityLogInFirestore(activeFlatId, actor, {
-        action: 'expense_delete',
-        summary: `Deleted ${prevExp.description} (${formatCurrency(prevExp.amount, curr)})`,
-        detail: `Category: ${prevExp.category}`,
-      });
-    }
-    return ok;
-  };
-
-  const handleRecordSettlement = async (
-    payload: Omit<
-      SettlementPayment,
-      'id' | 'createdAt' | 'createdByUid' | 'createdByName'
-    >,
-  ): Promise<boolean> => {
-    if (!activeFlatId) return false;
-    const ok = await runOfflineSafeWrite(
-      () => addSettlementPaymentInFirestore(activeFlatId, actor, payload),
-      'Failed to record settlement payment.',
-    );
-    if (ok) {
-      const curr = stateRef.current.currency;
-      const fromName =
-        stateRef.current.flatmates.find((f) => f.id === payload.fromId)?.name ??
-        'Member';
-      const toName =
-        stateRef.current.flatmates.find((f) => f.id === payload.toId)?.name ??
-        'Member';
-      void recordActivityLogInFirestore(activeFlatId, actor, {
-        action: 'settlement_paid',
-        summary: `Marked paid: ${fromName} → ${toName} (${formatCurrency(payload.amount, curr)})`,
-        detail: `Method: ${payload.method}${payload.note ? ` · ${payload.note}` : ''}`,
-      });
-    }
-    return ok;
-  };
-
-  const handleDeleteSettlement = async (settlementId: string): Promise<void> => {
-    if (!activeFlatId) return;
-    const prevPay = (stateRef.current.settlementPayments ?? []).find(
-      (p) => p.id === settlementId,
-    );
-    const ok = await runOfflineSafeWrite(
-      () => deleteSettlementPaymentInFirestore(activeFlatId, settlementId),
-      'Failed to remove settlement payment.',
-    );
-    if (ok && prevPay) {
-      const curr = stateRef.current.currency;
-      void recordActivityLogInFirestore(activeFlatId, actor, {
-        action: 'settlement_delete',
-        summary: `Removed payment record (${formatCurrency(prevPay.amount, curr)})`,
-        detail: `Month ${prevPay.monthKey}`,
-      });
-    }
-  };
-
-  const handleAddGroceryItem = async (payload: {
-    name: string;
-    quantity?: string;
-    category: ExpenseCategory;
-  }): Promise<boolean> => {
-    if (!activeFlatId) return false;
-    const ok = await runOfflineSafeWrite(
-      () => addGroceryItemInFirestore(activeFlatId, actor, payload),
-      'Failed to add grocery item.',
-    );
-    if (ok) {
-      void recordActivityLogInFirestore(activeFlatId, actor, {
-        action: 'grocery_action',
-        summary: `Added to shopping list: ${payload.name}`,
-        detail: payload.quantity
-          ? `${payload.quantity} · ${payload.category}`
-          : payload.category,
-      });
-    }
-    return ok;
-  };
-
-  const handleToggleGroceryItem = async (item: GroceryItem): Promise<void> => {
-    if (!activeFlatId) return;
-    const nextBought = !item.bought;
-    const ok = await runOfflineSafeWrite(
-      () =>
-        toggleGroceryItemInFirestore(
-          activeFlatId,
-          item.id,
-          nextBought,
-          nextBought ? actor.displayName : null,
-        ),
-      'Failed to update grocery item.',
-    );
-    if (ok) {
-      void recordActivityLogInFirestore(activeFlatId, actor, {
-        action: 'grocery_action',
-        summary: `${nextBought ? 'Bought' : 'Unchecked'} grocery: ${item.name}`,
-      });
-    }
-  };
-
-  const handleDeleteGroceryItem = async (itemId: string): Promise<void> => {
-    if (!activeFlatId) return;
-    const prevItem = (stateRef.current.groceryItems ?? []).find(
-      (g) => g.id === itemId,
-    );
-    const ok = await runOfflineSafeWrite(
-      () => deleteGroceryItemInFirestore(activeFlatId, itemId),
-      'Failed to remove grocery item.',
-    );
-    if (ok && prevItem) {
-      void recordActivityLogInFirestore(activeFlatId, actor, {
-        action: 'grocery_action',
-        summary: `Removed from shopping list: ${prevItem.name}`,
-      });
-    }
-  };
-
-  const handleConvertBoughtToExpense = (boughtItems: GroceryItem[]) => {
-    if (boughtItems.length === 0) return;
-    const summary = boughtItems
-      .map((item) => (item.quantity ? `${item.name} (${item.quantity})` : item.name))
-      .join(', ')
-      .slice(0, 195);
-    const primaryCategory = boughtItems[0]?.category ?? 'Groceries';
-    setExpensePrefill({
-      id: Date.now(),
-      description: summary,
-      category: primaryCategory,
-    });
-    navigateToTab('expenses');
-    setFocusFormSignal((n) => n + 1);
-  };
-
-  const handleSaveMenuAndSettings = async (patch: {
-    flatName: string;
-    currency: string;
-    rotaStartDate: string;
-    weeklyMenu: DayMenu[];
-    flatmates: Flatmate[];
-  }): Promise<boolean> => {
-    if (!activeFlatId || !isAdmin) return false;
-    const prev = stateRef.current;
-    setState({ ...prev, ...patch });
-    const ok = await runOfflineSafeWrite(
-      () => updateWorkspaceInFirestore(activeFlatId, patch),
-      'Failed to save menu & rotation.',
-    );
-    if (!ok) {
-      setState(prev);
-      return false;
-    }
-    void recordActivityLogInFirestore(activeFlatId, actor, {
-      action: 'settings_update',
-      summary: `Updated flat menu, rota & settings`,
-      detail: `Flat: ${patch.flatName} · ${patch.flatmates.length} flatmates`,
-    });
-    return true;
-  };
-
-  const handleRenameFlat = async (nextFlatName: string): Promise<boolean> => {
-    if (!activeFlatId || !isAdmin) return false;
-    const cleanName = nextFlatName.trim().slice(0, 80);
-    if (cleanName.length < 2) return false;
-    const prev = stateRef.current;
-    setState({ ...prev, flatName: cleanName });
-    const ok = await runOfflineSafeWrite(
-      () => updateWorkspaceInFirestore(activeFlatId, { flatName: cleanName }),
-      'Failed to update flat name.',
-    );
-    if (!ok) {
-      setState(prev);
-      return false;
-    }
-    void recordActivityLogInFirestore(activeFlatId, actor, {
-      action: 'settings_update',
-      summary: `Renamed flat: ${prev.flatName} → ${cleanName}`,
-      detail: 'All existing expenses, members, and settlements preserved',
-    });
-    return true;
-  };
-
-  const handleUploadDishPhoto = async (dayKey: DayKey, file: File) => {
-    if (!activeFlatId || !isAdmin) {
-      throw new Error('Only Flat Admin can update weekly menu dish photos.');
-    }
-    const prev = stateRef.current;
-    const imageUrl = await uploadDishImageApi(dayKey, file);
-    const nextMenu = prev.weeklyMenu.map((day) =>
-      day.day === dayKey ? { ...day, imageUrl } : day,
-    );
-    setState({ ...prev, weeklyMenu: nextMenu });
-    try {
-      await updateWorkspaceInFirestore(activeFlatId, { weeklyMenu: nextMenu });
-    } catch (err) {
-      setState(prev);
-      reportSyncError(err, 'Failed to save uploaded photo.');
-      throw err;
-    }
-  };
-
-  const handleResetDishPhoto = async (dayKey: DayKey) => {
-    if (!activeFlatId || !isAdmin) return;
-    const prev = stateRef.current;
-    const nextMenu = prev.weeklyMenu.map((day) =>
-      day.day === dayKey ? { ...day, imageUrl: DEFAULT_DAY_IMAGE[dayKey] } : day,
-    );
-    setState({ ...prev, weeklyMenu: nextMenu });
-    try {
-      await updateWorkspaceInFirestore(activeFlatId, { weeklyMenu: nextMenu });
-    } catch (err) {
-      setState(prev);
-      reportSyncError(err, 'Failed to reset dish photo.');
-    }
-  };
-
-  const handleSaveDishMethod = async (
-    dayKey: DayKey,
-    method: DishCookingMethod,
-  ) => {
-    if (!activeFlatId || !isAdmin) {
-      throw new Error('Only Flat Admin can edit saved dish recipes.');
-    }
-    const prev = stateRef.current;
-    const nextMenu = prev.weeklyMenu.map((day) =>
-      day.day === dayKey ? { ...day, method } : day,
-    );
-    setState({ ...prev, weeklyMenu: nextMenu });
-    try {
-      await updateWorkspaceInFirestore(activeFlatId, { weeklyMenu: nextMenu });
-    } catch (err) {
-      setState(prev);
-      reportSyncError(err, 'Failed to save cooking method.');
-      throw err;
-    }
-  };
-
-  const handleUpdateBudgetLimit = async (
-    monthlyBudgetLimit: number,
-  ): Promise<boolean> => {
-    if (!activeFlatId || !isAdmin) return false;
-    const prev = stateRef.current;
-    setState({ ...prev, monthlyBudgetLimit });
-    const ok = await runOfflineSafeWrite(
-      () => updateWorkspaceInFirestore(activeFlatId, { monthlyBudgetLimit }),
-      'Failed to update monthly budget limit.',
-    );
-    if (!ok) {
-      setState(prev);
-      return false;
-    }
-    void recordActivityLogInFirestore(activeFlatId, actor, {
-      action: 'budget_update',
-      summary: `Updated monthly budget limit`,
-      detail: `${formatCurrency(prev.monthlyBudgetLimit, prev.currency)} → ${formatCurrency(monthlyBudgetLimit, prev.currency)}`,
-    });
-    return true;
-  };
-
-  const handleUpdateReminderConfig = async (
-    reminderConfig: ReminderConfig,
-  ): Promise<boolean> => {
-    if (!activeFlatId || !isAdmin) {
-      setAuthError('Only Flat Admin can change reminder settings.');
-      return false;
-    }
-    const prev = stateRef.current;
-    setState({ ...prev, reminderConfig });
-    const ok = await runOfflineSafeWrite(
-      () => updateWorkspaceInFirestore(activeFlatId, { reminderConfig }),
-      'Failed to save reminder schedule.',
-    );
-    if (!ok) {
-      setState(prev);
-      return false;
-    }
-    void recordActivityLogInFirestore(activeFlatId, actor, {
-      action: 'settings_update',
-      summary: 'Updated reminder schedule',
-      detail: `Morning ${reminderConfig.morningTime} · Afternoon ${reminderConfig.afternoonTime}`,
-    });
-    return true;
-  };
-
-  const handleMergeReminderLogs = (reminderLogs: ReminderLogEntry[]) => {
-    setState((curr) => ({ ...curr, reminderLogs }));
-  };
-
-  const handleLogReminder = async (
-    entry: Omit<ReminderLogEntry, 'id' | 'sentAt'>,
-  ) => {
-    const prev = stateRef.current;
-    const tempEntry: ReminderLogEntry = {
-      ...entry,
-      id: `rem-local-${Date.now()}`,
-      sentAt: new Date().toISOString(),
-    };
-    const optimistic: MessState = {
-      ...prev,
-      reminderLogs: [tempEntry, ...prev.reminderLogs].slice(0, 30),
-    };
-    setState(optimistic);
-    if (activeFlatId) {
-      void recordActivityLogInFirestore(activeFlatId, actor, {
-        action: 'reminder_action',
-        summary: `Reminder for ${entry.cookName} (${entry.channel})`,
-        detail: entry.statusDetail || `Cook date ${entry.date}`,
-      });
-    }
-    try {
-      const saved = await logReminderDispatchApi(entry, optimistic);
-      setState((curr) => ({ ...curr, reminderLogs: saved.reminderLogs }));
-    } catch {
-      // Static GitHub Pages uses optimistic local log cleanly
-    }
-  };
-
-  const handleResetToSample = async () => {
-    if (!activeFlatId || !isAdmin) return;
-    try {
-      const fresh = await resetMessStateApi();
-      await resetWorkspaceInFirestore(activeFlatId, actor, fresh);
-    } catch (err) {
-      reportSyncError(err, 'Failed to reset sample data.');
-    }
-  };
-
-  const handleImportWorkspace = async (
-    imported: MessState,
-  ): Promise<boolean> => {
-    if (!activeFlatId || !isAdmin) return false;
-    try {
-      // Safe non-destructive merge: adds missing expenses/settlements without wiping existing cloud data
-      const res = await mergeWorkspaceBackupInFirestore({
-        flatId: activeFlatId,
-        actor,
-        existingExpenses: stateRef.current.expenses,
-        existingSettlements: stateRef.current.settlementPayments ?? [],
-        incoming: imported,
-      });
-      void recordActivityLogInFirestore(activeFlatId, actor, {
-        action: 'backup_merge',
-        summary: `Safely merged backup (+${res.addedExpenses} expenses, +${res.addedSettlements} settlements)`,
-        detail: `Preserved existing data (${res.skippedExpenses} duplicate expenses skipped)`,
-      });
-      return true;
-    } catch (err) {
-      reportSyncError(err, 'Failed to merge workspace backup.');
-      return false;
-    }
-  };
-
-  const handleUpdateMyProfile = async (patch: {
-    displayName?: string;
-    flatmateId?: string | null;
-  }): Promise<boolean> => {
-    if (!activeFlatId || !user) return false;
-    try {
-      await updateGroupMemberInFirestore(activeFlatId, user.uid, patch);
-      if (patch.displayName) {
-        await updateProfile(user, { displayName: patch.displayName }).catch(() => {});
-      }
-      return true;
-    } catch (err) {
-      reportSyncError(err, 'Failed to update your profile.');
-      return false;
-    }
-  };
-
-  const handleUnlockAdminWithPassword = async (
-    password: string,
-  ): Promise<{ ok: true } | { ok: false; error: string }> => {
-    if (!user || !user.email || !isAdmin) {
-      return { ok: false, error: 'Only the single Flat Admin can unlock this panel.' };
-    }
-    try {
-      const cred = EmailAuthProvider.credential(user.email, password);
-      await reauthenticateWithCredential(user, cred);
-      setAdminUnlockedUntil(Date.now() + ADMIN_UNLOCK_DURATION_MS);
-      if (activeFlatId) {
-        void recordActivityLogInFirestore(activeFlatId, actor, {
-          action: 'member_access',
-          summary: 'Admin Panel unlocked',
-          detail: 'Verified Admin password',
-        });
-      }
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: formatAuthErrorMessage(err) };
-    }
-  };
-
-  const handleUnlockAdminWithGoogle = async (): Promise<
-    { ok: true } | { ok: false; error: string }
-  > => {
-    if (!user || !isAdmin) {
-      return { ok: false, error: 'Only the single Flat Admin can unlock this panel.' };
-    }
-    try {
-      await reauthenticateWithPopup(user, googleAuthProvider);
-      setAdminUnlockedUntil(Date.now() + ADMIN_UNLOCK_DURATION_MS);
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: formatAuthErrorMessage(err) };
-    }
-  };
-
-  const handleUpdateMemberStatus = async (
-    memberUid: string,
-    status: MemberStatus,
-  ): Promise<boolean> => {
-    if (!activeFlatId || !isAdmin) return false;
-    try {
-      await updateGroupMemberInFirestore(activeFlatId, memberUid, { status });
-      const target = members.find((m) => m.uid === memberUid);
-      void recordActivityLogInFirestore(activeFlatId, actor, {
-        action: 'member_access',
-        summary: `${status === 'revoked' ? 'Paused' : 'Restored'} access for ${target?.displayName ?? 'member'}`,
-        detail: target?.username ? `@${target.username}` : undefined,
-      });
-      return true;
-    } catch (err) {
-      reportSyncError(err, 'Failed to update member access.');
-      return false;
-    }
-  };
-
-  const handleRemoveMember = async (memberUid: string): Promise<boolean> => {
-    if (!activeFlatId || !isAdmin) return false;
-    try {
-      const target = members.find((m) => m.uid === memberUid);
-      await removeGroupMemberInFirestore(activeFlatId, memberUid);
-      void recordActivityLogInFirestore(activeFlatId, actor, {
-        action: 'member_access',
-        summary: `Removed ${target?.displayName ?? 'member'} from flat`,
-        detail: target?.username ? `@${target.username}` : undefined,
-      });
-      return true;
-    } catch (err) {
-      reportSyncError(err, 'Failed to remove member.');
-      return false;
-    }
-  };
-
-  const handleUpdateInviteConfig = async (config: {
-    inviteCode: string;
-    allowJoin: boolean;
-  }): Promise<boolean> => {
-    if (!activeFlatId || !user || !isAdmin) return false;
-    try {
-      await updateInviteConfigInFirestore(activeFlatId, user.uid, config);
-      void recordActivityLogInFirestore(activeFlatId, actor, {
-        action: 'member_access',
-        summary: config.allowJoin
-          ? 'Unlocked group invite joins'
-          : 'Locked new group joins',
-      });
-      return true;
-    } catch (err) {
-      reportSyncError(err, 'Failed to update group invite settings.');
-      return false;
-    }
-  };
-
-  const handleProvisionMember = async (params: {
-    displayName: string;
-    identifier: string;
-    password: string;
-    flatmateId?: string | null;
-  }): Promise<
-    { ok: true; username: string; displayName: string } | { ok: false; error: string }
-  > => {
-    if (!activeFlatId || !isAdmin) {
-      return { ok: false, error: 'Only the Flat Admin can create member accounts.' };
-    }
-    try {
-      // Strictly enforce single-admin model: all provisioned flatmates are regular members.
-      const created = await provisionGroupMemberAccount({
-        flatId: activeFlatId,
-        ...params,
-        role: 'member',
-      });
-      void recordActivityLogInFirestore(activeFlatId, actor, {
-        action: 'member_access',
-        summary: `Created unique login for ${created.displayName} (@${created.username})`,
-        detail: 'Role: Member (Single-Admin locked)',
-      });
-      return {
-        ok: true,
-        username: created.username,
-        displayName: created.displayName,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        error:
-          err instanceof Error
-            ? err.message
-            : 'Unable to create member login right now.',
-      };
-    }
-  };
-
-  const handleAppendChatMessages = async (
-    userMsg: Omit<ChatMessageItem, 'id' | 'createdAt'>,
-    modelMsg: Omit<ChatMessageItem, 'id' | 'createdAt'>,
-  ) => {
-    if (!activeFlatId) return;
-    await addChatMessageInFirestore(activeFlatId, actor, userMsg);
-    await addChatMessageInFirestore(activeFlatId, actor, modelMsg);
-    void recordActivityLogInFirestore(activeFlatId, actor, {
-      action: 'assistant_query',
-      summary: `Asked Mess Assistant: ${userMsg.text.trim().slice(0, 120)}`,
-    });
-  };
-
-  const handleClearChatMessages = async () => {
-    if (!activeFlatId || !user) return;
-    try {
-      await clearChatMessagesInFirestore(activeFlatId, {
-        uid: user.uid,
-        isAdmin,
-      });
-    } catch (err) {
-      reportSyncError(err, 'Failed to clear chat messages.');
-    }
-  };
 
   // --- GATE 1: Loading session (smooth responsive skeleton) ---
   if (!authReady || (user && groupLoading && !activeFlatId)) {
@@ -1650,7 +990,7 @@ export default function App() {
   }
 
   // --- GATE 2: Mandatory Member Login / Group Onboarding ---
-  if (!user || !activeFlatId || !currentMember || currentMember.status !== 'active') {
+  if (!workspace || !user || !activeFlatId || !currentMember || currentMember.status !== 'active') {
     return (
       <MotionConfig reducedMotion="user">
         <LoginView
@@ -1680,6 +1020,653 @@ export default function App() {
       </MotionConfig>
     );
   }
+
+  const handleGoToLogExpense = () => {
+    navigateToTab('expenses');
+    setFocusFormSignal((n) => n + 1);
+  };
+
+  const handleSwapCook = async (date: string, flatmateId: string | null) => {
+    if (!activeFlatId) return;
+    const prev = stateRef.current;
+    const nextOverrides = { ...prev.cookOverrides };
+    if (flatmateId) {
+      nextOverrides[date] = flatmateId;
+    } else {
+      delete nextOverrides[date];
+    }
+    setState({ ...prev, cookOverrides: nextOverrides });
+    const ok = await runOfflineSafeWrite(
+      () => workspace.updateWorkspaceInFirestore(activeFlatId, { cookOverrides: nextOverrides }),
+      'Failed to save cook swap.',
+    );
+    if (!ok) {
+      setState(prev);
+      return;
+    }
+    const targetName = flatmateId
+      ? stateRef.current.flatmates.find((f) => f.id === flatmateId)?.name ?? 'Flatmate'
+      : null;
+    void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+      action: 'cook_swap',
+      summary: targetName
+        ? `Swapped cook for ${date} to ${targetName}`
+        : `Reset cook override for ${date}`,
+    });
+  };
+
+  const handleToggleAttendance = async (
+    dateIso: string,
+    flatmateId: string,
+    eating: boolean,
+  ) => {
+    if (!activeFlatId) return;
+    const prev = stateRef.current;
+    const prevMap = prev.mealAttendance ?? {};
+    const nextDay = { ...(prevMap[dateIso] ?? {}), [flatmateId]: eating };
+    const nextAttendance = { ...prevMap, [dateIso]: nextDay };
+    setState({ ...prev, mealAttendance: nextAttendance });
+    const ok = await runOfflineSafeWrite(
+      () => workspace.updateWorkspaceInFirestore(activeFlatId, { mealAttendance: nextAttendance }),
+      'Failed to update meal attendance.',
+    );
+    if (!ok) {
+      setState(prev);
+      return;
+    }
+    const memberName =
+      stateRef.current.flatmates.find((f) => f.id === flatmateId)?.name ?? 'Member';
+    void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+      action: 'attendance_toggle',
+      summary: `Marked ${memberName} as ${eating ? 'Eating' : 'Out'}`,
+      detail: `Meal attendance for ${dateIso}`,
+    });
+  };
+
+  const handleAddExpense = async (
+    payload: Omit<Expense, 'id' | 'createdAt'>,
+  ): Promise<boolean> => {
+    if (!activeFlatId) return false;
+    const ok = await runOfflineSafeWrite(
+      () => workspace.addExpenseInFirestore(activeFlatId, actor, payload),
+      'Failed to add expense.',
+    );
+    if (ok) {
+      const curr = stateRef.current.currency;
+      const payerName =
+        stateRef.current.flatmates.find((f) => f.id === payload.paidById)?.name ??
+        'Flatmate';
+      void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'expense_add',
+        summary: `Added ${payload.description} (${formatCurrency(payload.amount, curr)})`,
+        detail: `Paid by ${payerName} · ${payload.category} · Split among ${payload.splitBetweenIds.length}`,
+      });
+    }
+    return ok;
+  };
+
+  const handleUpdateExpense = async (
+    id: string,
+    payload: Omit<Expense, 'id' | 'createdAt'>,
+  ): Promise<boolean> => {
+    if (!activeFlatId) return false;
+    const prevExp = stateRef.current.expenses.find((e) => e.id === id);
+    const ok = await runOfflineSafeWrite(
+      () => workspace.updateExpenseInFirestore(activeFlatId, id, payload, actor.displayName),
+      'Failed to update expense.',
+    );
+    if (ok) {
+      const curr = stateRef.current.currency;
+      const priceNote =
+        prevExp && prevExp.amount !== payload.amount
+          ? `Price updated: ${formatCurrency(prevExp.amount, curr)} → ${formatCurrency(payload.amount, curr)}`
+          : `Amount: ${formatCurrency(payload.amount, curr)} · ${payload.category}`;
+      void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'expense_edit',
+        summary: `Updated ${payload.description}`,
+        detail: priceNote,
+      });
+    }
+    return ok;
+  };
+
+  const handleDeleteExpense = async (id: string): Promise<boolean> => {
+    if (!activeFlatId) return false;
+    const prevExp = stateRef.current.expenses.find((e) => e.id === id);
+    const ok = await runOfflineSafeWrite(
+      () => workspace.deleteExpenseInFirestore(activeFlatId, id),
+      'Failed to delete expense.',
+    );
+    if (ok && prevExp) {
+      const curr = stateRef.current.currency;
+      void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'expense_delete',
+        summary: `Deleted ${prevExp.description} (${formatCurrency(prevExp.amount, curr)})`,
+        detail: `Category: ${prevExp.category}`,
+      });
+    }
+    return ok;
+  };
+
+  const handleRecordSettlement = async (
+    payload: Omit<
+      SettlementPayment,
+      'id' | 'createdAt' | 'createdByUid' | 'createdByName'
+    >,
+  ): Promise<boolean> => {
+    if (!activeFlatId) return false;
+    const ok = await runOfflineSafeWrite(
+      () => workspace.addSettlementPaymentInFirestore(activeFlatId, actor, payload),
+      'Failed to record settlement payment.',
+    );
+    if (ok) {
+      const curr = stateRef.current.currency;
+      const fromName =
+        stateRef.current.flatmates.find((f) => f.id === payload.fromId)?.name ??
+        'Member';
+      const toName =
+        stateRef.current.flatmates.find((f) => f.id === payload.toId)?.name ??
+        'Member';
+      void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'settlement_paid',
+        summary: `Marked paid: ${fromName} → ${toName} (${formatCurrency(payload.amount, curr)})`,
+        detail: `Method: ${payload.method}${payload.note ? ` · ${payload.note}` : ''}`,
+      });
+    }
+    return ok;
+  };
+
+  const handleDeleteSettlement = async (settlementId: string): Promise<void> => {
+    if (!activeFlatId) return;
+    const prevPay = (stateRef.current.settlementPayments ?? []).find(
+      (p) => p.id === settlementId,
+    );
+    const ok = await runOfflineSafeWrite(
+      () => workspace.deleteSettlementPaymentInFirestore(activeFlatId, settlementId),
+      'Failed to remove settlement payment.',
+    );
+    if (ok && prevPay) {
+      const curr = stateRef.current.currency;
+      void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'settlement_delete',
+        summary: `Removed payment record (${formatCurrency(prevPay.amount, curr)})`,
+        detail: `Month ${prevPay.monthKey}`,
+      });
+    }
+  };
+
+  const handleAddGroceryItem = async (payload: {
+    name: string;
+    quantity?: string;
+    category: ExpenseCategory;
+  }): Promise<boolean> => {
+    if (!activeFlatId) return false;
+    const ok = await runOfflineSafeWrite(
+      () => workspace.addGroceryItemInFirestore(activeFlatId, actor, payload),
+      'Failed to add grocery item.',
+    );
+    if (ok) {
+      void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'grocery_action',
+        summary: `Added to shopping list: ${payload.name}`,
+        detail: payload.quantity
+          ? `${payload.quantity} · ${payload.category}`
+          : payload.category,
+      });
+    }
+    return ok;
+  };
+
+  const handleToggleGroceryItem = async (item: GroceryItem): Promise<void> => {
+    if (!activeFlatId) return;
+    const nextBought = !item.bought;
+    const ok = await runOfflineSafeWrite(
+      () =>
+        workspace.toggleGroceryItemInFirestore(
+          activeFlatId,
+          item.id,
+          nextBought,
+          nextBought ? actor.displayName : null,
+        ),
+      'Failed to update grocery item.',
+    );
+    if (ok) {
+      void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'grocery_action',
+        summary: `${nextBought ? 'Bought' : 'Unchecked'} grocery: ${item.name}`,
+      });
+    }
+  };
+
+  const handleDeleteGroceryItem = async (itemId: string): Promise<void> => {
+    if (!activeFlatId) return;
+    const prevItem = (stateRef.current.groceryItems ?? []).find(
+      (g) => g.id === itemId,
+    );
+    const ok = await runOfflineSafeWrite(
+      () => workspace.deleteGroceryItemInFirestore(activeFlatId, itemId),
+      'Failed to remove grocery item.',
+    );
+    if (ok && prevItem) {
+      void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'grocery_action',
+        summary: `Removed from shopping list: ${prevItem.name}`,
+      });
+    }
+  };
+
+  const handleConvertBoughtToExpense = (boughtItems: GroceryItem[]) => {
+    if (boughtItems.length === 0) return;
+    const summary = boughtItems
+      .map((item) => (item.quantity ? `${item.name} (${item.quantity})` : item.name))
+      .join(', ')
+      .slice(0, 195);
+    const primaryCategory = boughtItems[0]?.category ?? 'Groceries';
+    setExpensePrefill({
+      id: Date.now(),
+      description: summary,
+      category: primaryCategory,
+    });
+    navigateToTab('expenses');
+    setFocusFormSignal((n) => n + 1);
+  };
+
+  const handleSaveMenuAndSettings = async (patch: {
+    flatName: string;
+    currency: string;
+    rotaStartDate: string;
+    weeklyMenu: DayMenu[];
+    flatmates: Flatmate[];
+  }): Promise<boolean> => {
+    if (!activeFlatId || !isAdmin) return false;
+    const prev = stateRef.current;
+    setState({ ...prev, ...patch });
+    const ok = await runOfflineSafeWrite(
+      () => workspace.updateWorkspaceInFirestore(activeFlatId, patch),
+      'Failed to save menu & rotation.',
+    );
+    if (!ok) {
+      setState(prev);
+      return false;
+    }
+    void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+      action: 'settings_update',
+      summary: `Updated flat menu, rota & settings`,
+      detail: `Flat: ${patch.flatName} · ${patch.flatmates.length} flatmates`,
+    });
+    return true;
+  };
+
+  const handleRenameFlat = async (nextFlatName: string): Promise<boolean> => {
+    if (!activeFlatId || !isAdmin) return false;
+    const cleanName = nextFlatName.trim().slice(0, 80);
+    if (cleanName.length < 2) return false;
+    const prev = stateRef.current;
+    setState({ ...prev, flatName: cleanName });
+    const ok = await runOfflineSafeWrite(
+      () => workspace.updateWorkspaceInFirestore(activeFlatId, { flatName: cleanName }),
+      'Failed to update flat name.',
+    );
+    if (!ok) {
+      setState(prev);
+      return false;
+    }
+    void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+      action: 'settings_update',
+      summary: `Renamed flat: ${prev.flatName} → ${cleanName}`,
+      detail: 'All existing expenses, members, and settlements preserved',
+    });
+    return true;
+  };
+
+  const handleUploadDishPhoto = async (dayKey: DayKey, file: File) => {
+    if (!activeFlatId || !isAdmin) {
+      throw new Error('Only Flat Admin can update weekly menu dish photos.');
+    }
+    const prev = stateRef.current;
+    const imageUrl = await uploadDishImageApi(dayKey, file);
+    const nextMenu = prev.weeklyMenu.map((day) =>
+      day.day === dayKey ? { ...day, imageUrl } : day,
+    );
+    setState({ ...prev, weeklyMenu: nextMenu });
+    try {
+      await workspace.updateWorkspaceInFirestore(activeFlatId, { weeklyMenu: nextMenu });
+    } catch (err) {
+      setState(prev);
+      reportSyncError(err, 'Failed to save uploaded photo.');
+      throw err;
+    }
+  };
+
+  const handleResetDishPhoto = async (dayKey: DayKey) => {
+    if (!activeFlatId || !isAdmin) return;
+    const prev = stateRef.current;
+    const nextMenu = prev.weeklyMenu.map((day) =>
+      day.day === dayKey ? { ...day, imageUrl: DEFAULT_DAY_IMAGE[dayKey] } : day,
+    );
+    setState({ ...prev, weeklyMenu: nextMenu });
+    try {
+      await workspace.updateWorkspaceInFirestore(activeFlatId, { weeklyMenu: nextMenu });
+    } catch (err) {
+      setState(prev);
+      reportSyncError(err, 'Failed to reset dish photo.');
+    }
+  };
+
+  const handleSaveDishMethod = async (
+    dayKey: DayKey,
+    method: DishCookingMethod,
+  ) => {
+    if (!activeFlatId || !isAdmin) {
+      throw new Error('Only Flat Admin can edit saved dish recipes.');
+    }
+    const prev = stateRef.current;
+    const nextMenu = prev.weeklyMenu.map((day) =>
+      day.day === dayKey ? { ...day, method } : day,
+    );
+    setState({ ...prev, weeklyMenu: nextMenu });
+    try {
+      await workspace.updateWorkspaceInFirestore(activeFlatId, { weeklyMenu: nextMenu });
+    } catch (err) {
+      setState(prev);
+      reportSyncError(err, 'Failed to save cooking method.');
+      throw err;
+    }
+  };
+
+  const handleUpdateBudgetLimit = async (
+    monthlyBudgetLimit: number,
+  ): Promise<boolean> => {
+    if (!activeFlatId || !isAdmin) return false;
+    const prev = stateRef.current;
+    setState({ ...prev, monthlyBudgetLimit });
+    const ok = await runOfflineSafeWrite(
+      () => workspace.updateWorkspaceInFirestore(activeFlatId, { monthlyBudgetLimit }),
+      'Failed to update monthly budget limit.',
+    );
+    if (!ok) {
+      setState(prev);
+      return false;
+    }
+    void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+      action: 'budget_update',
+      summary: `Updated monthly budget limit`,
+      detail: `${formatCurrency(prev.monthlyBudgetLimit, prev.currency)} → ${formatCurrency(monthlyBudgetLimit, prev.currency)}`,
+    });
+    return true;
+  };
+
+  const handleUpdateReminderConfig = async (
+    reminderConfig: ReminderConfig,
+  ): Promise<boolean> => {
+    if (!activeFlatId || !isAdmin) {
+      setAuthError('Only Flat Admin can change reminder settings.');
+      return false;
+    }
+    const prev = stateRef.current;
+    setState({ ...prev, reminderConfig });
+    const ok = await runOfflineSafeWrite(
+      () => workspace.updateWorkspaceInFirestore(activeFlatId, { reminderConfig }),
+      'Failed to save reminder schedule.',
+    );
+    if (!ok) {
+      setState(prev);
+      return false;
+    }
+    void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+      action: 'settings_update',
+      summary: 'Updated reminder schedule',
+      detail: `Morning ${reminderConfig.morningTime} · Afternoon ${reminderConfig.afternoonTime}`,
+    });
+    return true;
+  };
+
+  const handleMergeReminderLogs = (reminderLogs: ReminderLogEntry[]) => {
+    setState((curr) => ({ ...curr, reminderLogs }));
+  };
+
+  const handleLogReminder = async (
+    entry: Omit<ReminderLogEntry, 'id' | 'sentAt'>,
+  ) => {
+    const prev = stateRef.current;
+    const tempEntry: ReminderLogEntry = {
+      ...entry,
+      id: `rem-local-${Date.now()}`,
+      sentAt: new Date().toISOString(),
+    };
+    const optimistic: MessState = {
+      ...prev,
+      reminderLogs: [tempEntry, ...prev.reminderLogs].slice(0, 30),
+    };
+    setState(optimistic);
+    if (activeFlatId) {
+      void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'reminder_action',
+        summary: `Reminder for ${entry.cookName} (${entry.channel})`,
+        detail: entry.statusDetail || `Cook date ${entry.date}`,
+      });
+    }
+    try {
+      const saved = await logReminderDispatchApi(entry, optimistic);
+      setState((curr) => ({ ...curr, reminderLogs: saved.reminderLogs }));
+    } catch {
+      // Static GitHub Pages uses optimistic local log cleanly
+    }
+  };
+
+  const handleResetToSample = async () => {
+    if (!activeFlatId || !isAdmin) return;
+    try {
+      const fresh = await resetMessStateApi();
+      await workspace.resetWorkspaceInFirestore(activeFlatId, actor, fresh);
+    } catch (err) {
+      reportSyncError(err, 'Failed to reset sample data.');
+    }
+  };
+
+  const handleImportWorkspace = async (
+    imported: MessState,
+  ): Promise<boolean> => {
+    if (!activeFlatId || !isAdmin) return false;
+    try {
+      // Safe non-destructive merge: adds missing expenses/settlements without wiping existing cloud data
+      const res = await workspace.mergeWorkspaceBackupInFirestore({
+        flatId: activeFlatId,
+        actor,
+        existingExpenses: stateRef.current.expenses,
+        existingSettlements: stateRef.current.settlementPayments ?? [],
+        incoming: imported,
+      });
+      void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'backup_merge',
+        summary: `Safely merged backup (+${res.addedExpenses} expenses, +${res.addedSettlements} settlements)`,
+        detail: `Preserved existing data (${res.skippedExpenses} duplicate expenses skipped)`,
+      });
+      return true;
+    } catch (err) {
+      reportSyncError(err, 'Failed to merge workspace backup.');
+      return false;
+    }
+  };
+
+  const handleUpdateMyProfile = async (patch: {
+    displayName?: string;
+    flatmateId?: string | null;
+  }): Promise<boolean> => {
+    if (!activeFlatId || !user) return false;
+    try {
+      await workspace.updateGroupMemberInFirestore(activeFlatId, user.uid, patch);
+      if (patch.displayName) {
+        await updateProfile(user, { displayName: patch.displayName }).catch(() => {});
+      }
+      return true;
+    } catch (err) {
+      reportSyncError(err, 'Failed to update your profile.');
+      return false;
+    }
+  };
+
+  const handleUnlockAdminWithPassword = async (
+    password: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    if (!user || !user.email || !isAdmin) {
+      return { ok: false, error: 'Only the single Flat Admin can unlock this panel.' };
+    }
+    try {
+      const cred = EmailAuthProvider.credential(user.email, password);
+      await reauthenticateWithCredential(user, cred);
+      setAdminUnlockedUntil(Date.now() + ADMIN_UNLOCK_DURATION_MS);
+      if (activeFlatId) {
+        void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+          action: 'member_access',
+          summary: 'Admin Panel unlocked',
+          detail: 'Verified Admin password',
+        });
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: formatAuthErrorMessage(err) };
+    }
+  };
+
+  const handleUnlockAdminWithGoogle = async (): Promise<
+    { ok: true } | { ok: false; error: string }
+  > => {
+    if (!user || !isAdmin) {
+      return { ok: false, error: 'Only the single Flat Admin can unlock this panel.' };
+    }
+    try {
+      await reauthenticateWithPopup(user, googleAuthProvider);
+      setAdminUnlockedUntil(Date.now() + ADMIN_UNLOCK_DURATION_MS);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: formatAuthErrorMessage(err) };
+    }
+  };
+
+  const handleUpdateMemberStatus = async (
+    memberUid: string,
+    status: MemberStatus,
+  ): Promise<boolean> => {
+    if (!activeFlatId || !isAdmin) return false;
+    try {
+      await workspace.updateGroupMemberInFirestore(activeFlatId, memberUid, { status });
+      const target = members.find((m) => m.uid === memberUid);
+      void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'member_access',
+        summary: `${status === 'revoked' ? 'Paused' : 'Restored'} access for ${target?.displayName ?? 'member'}`,
+        detail: target?.username ? `@${target.username}` : undefined,
+      });
+      return true;
+    } catch (err) {
+      reportSyncError(err, 'Failed to update member access.');
+      return false;
+    }
+  };
+
+  const handleRemoveMember = async (memberUid: string): Promise<boolean> => {
+    if (!activeFlatId || !isAdmin) return false;
+    try {
+      const target = members.find((m) => m.uid === memberUid);
+      await workspace.removeGroupMemberInFirestore(activeFlatId, memberUid);
+      void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'member_access',
+        summary: `Removed ${target?.displayName ?? 'member'} from flat`,
+        detail: target?.username ? `@${target.username}` : undefined,
+      });
+      return true;
+    } catch (err) {
+      reportSyncError(err, 'Failed to remove member.');
+      return false;
+    }
+  };
+
+  const handleUpdateInviteConfig = async (config: {
+    inviteCode: string;
+    allowJoin: boolean;
+  }): Promise<boolean> => {
+    if (!activeFlatId || !user || !isAdmin) return false;
+    try {
+      await workspace.updateInviteConfigInFirestore(activeFlatId, user.uid, config);
+      void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'member_access',
+        summary: config.allowJoin
+          ? 'Unlocked group invite joins'
+          : 'Locked new group joins',
+      });
+      return true;
+    } catch (err) {
+      reportSyncError(err, 'Failed to update group invite settings.');
+      return false;
+    }
+  };
+
+  const handleProvisionMember = async (params: {
+    displayName: string;
+    identifier: string;
+    password: string;
+    flatmateId?: string | null;
+  }): Promise<
+    { ok: true; username: string; displayName: string } | { ok: false; error: string; loginTaken?: boolean }
+  > => {
+    if (!activeFlatId || !isAdmin) {
+      return { ok: false, error: 'Only the Flat Admin can create member accounts.' };
+    }
+    try {
+      // Strictly enforce single-admin model: all provisioned flatmates are regular members.
+      const created = await workspace.provisionGroupMemberAccount({
+        flatId: activeFlatId,
+        ...params,
+        role: 'member',
+      });
+      void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+        action: 'member_access',
+        summary: `Created unique login for ${created.displayName} (@${created.username})`,
+        detail: 'Role: Member (Single-Admin locked)',
+      });
+      return {
+        ok: true,
+        username: created.username,
+        displayName: created.displayName,
+      };
+    } catch (err) {
+      if (err instanceof Error && 'code' in err && err.code === 'auth/email-already-in-use') {
+        return { ok: false, loginTaken: true, error: 'This login is already registered.' };
+      }
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to create member login right now.',
+      };
+    }
+  };
+
+  const handleAppendChatMessages = async (
+    userMsg: Omit<ChatMessageItem, 'id' | 'createdAt'>,
+    modelMsg: Omit<ChatMessageItem, 'id' | 'createdAt'>,
+  ) => {
+    if (!activeFlatId) return;
+    await workspace.addChatMessageInFirestore(activeFlatId, actor, userMsg);
+    await workspace.addChatMessageInFirestore(activeFlatId, actor, modelMsg);
+    void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
+      action: 'assistant_query',
+      summary: `Asked Mess Assistant: ${userMsg.text.trim().slice(0, 120)}`,
+    });
+  };
+
+  const handleClearChatMessages = async () => {
+    if (!activeFlatId || !user) return;
+    try {
+      await workspace.clearChatMessagesInFirestore(activeFlatId, {
+        uid: user.uid,
+        isAdmin,
+      });
+    } catch (err) {
+      reportSyncError(err, 'Failed to clear chat messages.');
+    }
+  };
 
   // --- AUTHENTICATED SHARED FLAT WORKSPACE ---
   return (
@@ -1929,7 +1916,7 @@ export default function App() {
                   setMethodModalTarget({ dayKey, cookName });
                   if (activeFlatId) {
                     const dayObj = state.weeklyMenu.find((d) => d.day === dayKey);
-                    void recordActivityLogInFirestore(activeFlatId, actor, {
+                    void workspace.recordActivityLogInFirestore(activeFlatId, actor, {
                       action: 'export_action',
                       summary: `Viewed recipe: ${dayObj?.dinner || dayObj?.label || dayKey}`,
                     });
@@ -1958,7 +1945,7 @@ export default function App() {
                 todayIso={todayIso}
                 onCookingPause={async (id, paused) => {
                   if (activeFlatId && isAdmin) await runOfflineSafeWrite(
-                    () => setCookingPaused(activeFlatId, id, todayIso, paused),
+                    () => workspace.setCookingPaused(activeFlatId, id, todayIso, paused),
                     "Could not update cooking availability.",
                   );
                 }}
