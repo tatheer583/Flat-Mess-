@@ -7,7 +7,7 @@ import {
 } from './dates.ts';
 import { resolveDishImageUrl } from './dishImages.ts';
 import { resolveDishMethod } from './recipes.ts';
-import type { DayKey, DayMenu, DishCookingMethod, Flatmate } from './types.ts';
+import type { CookingPauses, DayKey, DayMenu, DishCookingMethod, Flatmate } from './types.ts';
 
 export interface CookAssignment {
   cook: Flatmate | null;
@@ -30,18 +30,68 @@ export interface RotaDayEntry {
   method: DishCookingMethod;
 }
 
+export function isCookingPaused(history: CookingPauses = {}, id: string, date: string): boolean {
+  let latest = '';
+  let paused = false;
+  for (const [day, changes] of Object.entries(history)) {
+    if (day <= date && day > latest && typeof changes?.[id] === 'boolean') {
+      latest = day;
+      paused = changes[id];
+    }
+  }
+  return paused;
+}
+
+export function isCookingPauseHistory(value: unknown): value is CookingPauses {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return Object.entries(value).every(([day, changes]) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(day) && addDaysIso(day, 0) === day &&
+    changes !== null && typeof changes === 'object' && !Array.isArray(changes) &&
+    Object.entries(changes).every(([id, paused]) => id.length > 0 && typeof paused === 'boolean')
+  );
+}
+
+// Advance whole stretches with the same available cooks, keeping the next seat
+// in the original roster when someone's availability changes.
+function scheduledCookIndex(flatmates: Flatmate[], start: string, date: string, history: CookingPauses): number {
+  const days = Object.keys(history).filter(day => /^\d{4}-\d{2}-\d{2}$/.test(day) && day <= date).sort();
+  const first = days[0] ?? date;
+  const count = flatmates.length;
+  const delta = diffDaysIso(start, first);
+  let cursor = ((delta % count) + count) % count;
+  const paused = new Set<string>();
+  if (!days.length) return cursor;
+  for (let i = 0; i < days.length; i++) {
+    const day = days[i];
+    for (const [id, away] of Object.entries(history[day] ?? {})) {
+      if (away) paused.add(id);
+      else paused.delete(id);
+    }
+    const order = Array.from({ length: count }, (_, offset) => (cursor + offset) % count)
+      .filter(index => !paused.has(flatmates[index].id));
+    const next = days[i + 1];
+    if (!next) return order.length ? order[diffDaysIso(day, date) % order.length] : -1;
+    if (order.length) {
+      const last = order[(diffDaysIso(day, next) - 1) % order.length];
+      cursor = (last + 1) % count;
+    }
+  }
+  return -1;
+}
+
 export function getCookForDate(
   flatmates: Flatmate[],
   rotaStartDate: string,
   targetDate: string,
   cookOverrides: Record<string, string> = {},
+  cookingPauses: CookingPauses = {},
 ): CookAssignment {
   if (flatmates.length === 0) {
     return { cook: null, rotationIndex: -1, isOverride: false };
   }
 
   const overrideId = cookOverrides[targetDate];
-  if (overrideId) {
+  if (overrideId && !isCookingPaused(cookingPauses, overrideId, targetDate)) {
     const overrideIndex = flatmates.findIndex((f) => f.id === overrideId);
     if (overrideIndex !== -1) {
       return {
@@ -52,11 +102,9 @@ export function getCookForDate(
     }
   }
 
-  const delta = diffDaysIso(rotaStartDate, targetDate);
-  const n = flatmates.length;
-  const index = ((delta % n) + n) % n;
+  const index = scheduledCookIndex(flatmates, rotaStartDate, targetDate, cookingPauses);
   return {
-    cook: flatmates[index],
+    cook: flatmates[index] ?? null,
     rotationIndex: index,
     isOverride: false,
   };
@@ -94,6 +142,7 @@ export function getSevenDayRota(
   todayDate: string,
   weeklyMenu: DayMenu[],
   cookOverrides: Record<string, string> = {},
+  cookingPauses: CookingPauses = {},
 ): RotaDayEntry[] {
   const entries: RotaDayEntry[] = [];
   for (let offset = 0; offset < 7; offset += 1) {
@@ -103,6 +152,7 @@ export function getSevenDayRota(
       rotaStartDate,
       date,
       cookOverrides,
+      cookingPauses,
     );
     const menu = getMenuForDate(weeklyMenu, date);
     entries.push({

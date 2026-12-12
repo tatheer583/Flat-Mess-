@@ -1178,7 +1178,9 @@ export function AdminPanelView({
                 </button>
 
                 <p className="text-[11px] text-stone-500 leading-relaxed">
-                  Keep joins <strong>Locked</strong> when you create all 5 member logins directly from this panel.
+                  {inviteConfig.allowJoin
+                    ? 'Send the full invite. Your friend appears in Members after they select Activate & Enter Flat.'
+                    : 'Unlock invite joins to let friends use the passcode. Members with an existing login can still sign in.'}
                 </p>
 
                 <div className="pt-3 border-t border-[#EDE4D1] space-y-3">
@@ -1218,6 +1220,7 @@ export function AdminPanelView({
                     <button
                       type="button"
                       onClick={() => void handleCopyInvite()}
+                      disabled={inviteBusy || !inviteConfig.allowJoin}
                       className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl fm-btn-secondary text-xs font-semibold cursor-pointer"
                     >
                       {copiedInvite ? (

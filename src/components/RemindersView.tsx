@@ -43,6 +43,7 @@ export function RemindersView({
         todayIso,
         state.weeklyMenu,
         state.cookOverrides,
+        state.cookingPauses,
       ),
     [
       state.flatmates,
@@ -50,6 +51,7 @@ export function RemindersView({
       todayIso,
       state.weeklyMenu,
       state.cookOverrides,
+      state.cookingPauses,
     ],
   );
   const todayEntry = rota[0];

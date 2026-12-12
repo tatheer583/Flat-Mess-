@@ -11,7 +11,9 @@ import {
   deleteField,
   doc,
   getDoc,
+  FieldPath,
   getDocFromCache,
+  getDocFromServer,
   getDocs,
   increment,
   limit,
@@ -166,6 +168,7 @@ function mapFlatDataToWorkspacePatch(data: Record<string, unknown>): Partial<Mes
   if (Array.isArray(data.weeklyMenu)) {
     patch.weeklyMenu = data.weeklyMenu as DayMenu[];
   }
+  patch.cookingPauses = (data.cookingPauses ?? {}) as MessState['cookingPauses'];
   if (data.cookOverrides && typeof data.cookOverrides === 'object') {
     patch.cookOverrides = data.cookOverrides as Record<string, string>;
   }
@@ -627,6 +630,22 @@ export async function joinFlatGroupInFirestore(params: {
   const memberPath = `flats/${flatId}/members/${params.user.uid}`;
 
   try {
+    const existingMember = await getDocFromServer(memberRef);
+    if (existingMember.exists()) {
+      const member = existingMember.data();
+      if (member.status !== 'active') {
+        throw new Error('Your membership is inactive. Ask your Flat Admin to restore access.');
+      }
+      await syncUserProfile(params.user, {
+        username: member.username,
+        displayName: member.displayName,
+        activeFlatId: flatId,
+      });
+      if ('inviteCode' in member) {
+        await updateDoc(memberRef, { inviteCode: deleteField(), updatedAt: serverTimestamp() });
+      }
+      return { flatId };
+    }
     await setDoc(memberRef, {
       uid: params.user.uid,
       username: params.username.slice(0, 64),
@@ -803,6 +822,7 @@ export function subscribeFlatWorkspace(params: {
           weeklyMenu: Array.isArray(data.weeklyMenu)
             ? (data.weeklyMenu as DayMenu[])
             : fallbackState.weeklyMenu,
+          cookingPauses: (data.cookingPauses ?? {}) as MessState['cookingPauses'],
           cookOverrides:
             data.cookOverrides && typeof data.cookOverrides === 'object'
               ? (data.cookOverrides as Record<string, string>)
@@ -1232,6 +1252,12 @@ export async function updateWorkspaceInFirestore(
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, flatPath);
   }
+}
+
+export function setCookingPaused(flatId: string, id: string, date: string, paused: boolean): Promise<void> {
+  return updateDoc(doc(db, 'flats', flatId),
+    new FieldPath('cookingPauses', date, id), paused,
+    'updatedAt', serverTimestamp());
 }
 
 export async function updateInviteConfigInFirestore(
@@ -1810,6 +1836,7 @@ export async function resetWorkspaceInFirestore(
       rotaStartDate: freshState.rotaStartDate,
       flatmates: freshState.flatmates.slice(0, 8),
       weeklyMenu: freshState.weeklyMenu.slice(0, 7),
+      cookingPauses: freshState.cookingPauses ?? {},
       cookOverrides: freshState.cookOverrides ?? {},
       mealAttendance: freshState.mealAttendance ?? {},
       reminderConfig: freshState.reminderConfig,

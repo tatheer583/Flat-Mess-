@@ -715,7 +715,7 @@ export function ExpensesView({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="fm-expense-ledger w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-[#E7DEC9] text-xs font-medium text-stone-500 bg-[#F5EFE1]">
                   <th className="py-2.5 pl-6 pr-3 whitespace-nowrap">Date</th>
@@ -767,7 +767,7 @@ export function ExpensesView({
                         </div>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap text-stone-700 align-top">
-                        {payerName}
+                        <span className="sm:hidden">Paid by </span>{payerName}
                       </td>
                       <td className="py-3 px-3 text-right whitespace-nowrap font-mono tabular-nums font-semibold text-stone-900 align-top">
                         {formatCurrency(exp.amount, state.currency)}

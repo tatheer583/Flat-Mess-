@@ -12,7 +12,7 @@ import {
 import { getTodayIso } from './src/lib/dates.ts';
 import { validateExpenseInput } from './src/lib/expenses.ts';
 import { formatPersonalCookAlert } from './src/lib/messages.ts';
-import { getCookForDate, getMenuForDate } from './src/lib/rota.ts';
+import { getCookForDate, getMenuForDate, isCookingPauseHistory } from './src/lib/rota.ts';
 import { formatTime12h, getDueReminderSlots, getLocalClockInTimezone } from './src/lib/scheduler.ts';
 import { createInitialMessState } from './src/lib/seed.ts';
 import {
@@ -132,6 +132,7 @@ function readStateFromDisk(): MessState {
           ? parsed.flatmates
           : fallback.flatmates,
       rotaStartDate: parsed.rotaStartDate ?? fallback.rotaStartDate,
+      cookingPauses: parsed.cookingPauses ?? {},
       cookOverrides: parsed.cookOverrides ?? {},
       weeklyMenu:
         Array.isArray(parsed.weeklyMenu) && parsed.weeklyMenu.length === 7
@@ -255,6 +256,7 @@ async function dispatchBotReminderSlot(
     state.rotaStartDate,
     dateIso,
     state.cookOverrides,
+    state.cookingPauses,
   );
   const todayMenu = getMenuForDate(state.weeklyMenu, dateIso);
   const cookName = todayAssignment.cook?.name ?? 'Unassigned';
@@ -494,6 +496,10 @@ async function startServer() {
     }
 
     let nextCookOverrides = current.cookOverrides;
+    if (incoming.cookingPauses !== undefined && !isCookingPauseHistory(incoming.cookingPauses)) {
+      res.status(400).json({ error: 'Invalid cooking availability.' });
+      return;
+    }
     if (incoming.cookOverrides !== undefined) {
       if (!incoming.cookOverrides || typeof incoming.cookOverrides !== 'object' || Array.isArray(incoming.cookOverrides)) {
         res.status(400).json({ error: 'Cook overrides must be an object mapping dates to flatmate IDs.' });
@@ -565,6 +571,7 @@ async function startServer() {
       rotaStartDate: nextRotaStartDate,
       weeklyMenu: nextWeeklyMenu,
       cookOverrides: nextCookOverrides,
+      cookingPauses: incoming.cookingPauses ?? current.cookingPauses ?? {},
       reminderConfig: nextConfig,
     };
 
@@ -634,6 +641,7 @@ async function startServer() {
             typeof rawSnap.rotaStartDate === 'string'
               ? rawSnap.rotaStartDate
               : diskState.rotaStartDate,
+          cookingPauses: rawSnap.cookingPauses ?? diskState.cookingPauses,
           cookOverrides:
             rawSnap.cookOverrides && typeof rawSnap.cookOverrides === 'object'
               ? rawSnap.cookOverrides
@@ -845,6 +853,7 @@ async function startServer() {
               typeof snap.rotaStartDate === 'string' && ISO_DATE_RE.test(snap.rotaStartDate)
                 ? snap.rotaStartDate
                 : diskState.rotaStartDate,
+            cookingPauses: snap.cookingPauses ?? diskState.cookingPauses,
             cookOverrides:
               snap.cookOverrides && typeof snap.cookOverrides === 'object'
                 ? snap.cookOverrides

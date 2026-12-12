@@ -86,6 +86,7 @@ export function readLocalCache(): MessState {
           },
           expenses: Array.isArray(parsed.expenses) ? parsed.expenses : fallback.expenses,
           reminderLogs: Array.isArray(parsed.reminderLogs) ? parsed.reminderLogs : [],
+          cookingPauses: parsed.cookingPauses ?? {},
           cookOverrides: parsed.cookOverrides ?? {},
         };
       }
@@ -294,7 +295,7 @@ export async function triggerBotReminderNowApi(
   slot: 'morning' | 'afternoon',
   messSnapshot?: Pick<
     MessState,
-    'flatName' | 'flatmates' | 'rotaStartDate' | 'cookOverrides' | 'weeklyMenu' | 'reminderConfig'
+    'flatName' | 'flatmates' | 'rotaStartDate' | 'cookOverrides' | 'cookingPauses' | 'weeklyMenu' | 'reminderConfig'
   >,
 ): Promise<{ state: MessState; entry: ReminderLogEntry } | null> {
   try {
@@ -330,6 +331,7 @@ export async function triggerBotReminderNowApi(
     active.rotaStartDate,
     clock.dateIso,
     active.cookOverrides,
+    active.cookingPauses,
   );
   const todayMenu = getMenuForDate(active.weeklyMenu, clock.dateIso);
   const cookName = todayAssignment.cook?.name ?? 'Unassigned';
@@ -456,6 +458,7 @@ export async function sendMessChatApi(params: {
     monthlyBudgetLimit: number;
     flatmates: Array<{ id: string; name: string }>;
     rotaStartDate: string;
+    cookingPauses?: MessState['cookingPauses'];
     cookOverrides: Record<string, string>;
     weeklyMenu: MessState['weeklyMenu'];
     expenses: Expense[];

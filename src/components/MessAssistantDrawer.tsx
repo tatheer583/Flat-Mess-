@@ -107,6 +107,7 @@ export function MessAssistantDrawer({
           monthlyBudgetLimit: state.monthlyBudgetLimit,
           flatmates: state.flatmates.map((f) => ({ id: f.id, name: f.name })),
           rotaStartDate: state.rotaStartDate,
+          cookingPauses: state.cookingPauses,
           cookOverrides: state.cookOverrides,
           weeklyMenu: state.weeklyMenu,
           expenses: state.expenses,
@@ -179,7 +180,7 @@ export function MessAssistantDrawer({
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className="fixed inset-y-0 right-0 z-50 w-full max-w-md bg-[#FFFDF9] border-l border-[#E7DEC9] shadow-2xl flex flex-col"
+              className="fixed top-0 right-0 z-50 h-dvh pb-[env(safe-area-inset-bottom)] w-full max-w-md bg-[#FFFDF9] border-l border-[#E7DEC9] shadow-2xl flex flex-col"
             >
               {/* Header */}
               <div className="px-5 py-4 border-b border-[#E7DEC9] space-y-3">

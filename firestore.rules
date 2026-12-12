@@ -99,6 +99,7 @@ service cloud.firestore {
           'rotaStartDate',
           'flatmates',
           'weeklyMenu',
+          'cookingPauses',
           'cookOverrides',
           'mealAttendance',
           'reminderConfig',
@@ -128,6 +129,7 @@ service cloud.firestore {
         && data.weeklyMenu is list
         && data.weeklyMenu.size() == 7
         && data.weeklyMenu[0] is map
+        && (!('cookingPauses' in data) || data.cookingPauses is map)
         && (!('cookOverrides' in data) || data.cookOverrides is map)
         && (!('mealAttendance' in data) || data.mealAttendance is map)
         && (!('reminderConfig' in data) || data.reminderConfig is map)
@@ -500,6 +502,7 @@ service cloud.firestore {
               'rotaStartDate',
               'flatmates',
               'weeklyMenu',
+              'cookingPauses',
               'cookOverrides',
               'mealAttendance',
               'reminderConfig',

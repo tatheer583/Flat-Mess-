@@ -24,7 +24,7 @@ import {
   formatPersonalCookAlert,
 } from '../lib/messages';
 import { getEatingFlatmateIds } from '../lib/groupAuth';
-import { getSevenDayRota } from '../lib/rota';
+import { getSevenDayRota, isCookingPaused } from '../lib/rota';
 import type { DayKey, GroupMember, MessState, ReminderLogEntry } from '../lib/types';
 import { DishImage } from './DishImage';
 
@@ -72,6 +72,7 @@ export function TodayView({
         todayIso,
         state.weeklyMenu,
         state.cookOverrides,
+        state.cookingPauses,
       ),
     [
       state.flatmates,
@@ -79,6 +80,7 @@ export function TodayView({
       todayIso,
       state.weeklyMenu,
       state.cookOverrides,
+      state.cookingPauses,
     ],
   );
 
@@ -398,11 +400,13 @@ export function TodayView({
                 <div className="flex items-center gap-2 min-w-0">
                   <select
                     id="swap-today-cook"
+                    disabled={!todayEntry?.cook}
                     value={todayEntry?.cook?.id ?? ''}
                     onChange={(e) => onSwapCook(todayIso, e.target.value)}
                     className="text-sm border border-[#E7DEC9] rounded-lg px-3 py-1.5 bg-[#F5EFE1] text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
                   >
-                    {state.flatmates.map((f) => (
+                    {!todayEntry?.cook && <option value="">No active cook</option>}
+                    {state.flatmates.filter(f => !isCookingPaused(state.cookingPauses, f.id, todayIso)).map((f) => (
                       <option key={f.id} value={f.id}>
                         {f.name}
                       </option>
@@ -674,7 +678,21 @@ export function TodayView({
           </button>
         </div>
 
-        <div className="overflow-x-auto">
+        <ul className="fm-week-list sm:hidden" aria-label="Seven-day cooking rota">
+          {rota.map(row => (
+            <li key={row.date}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <strong>{row.isToday ? 'Today' : row.isTomorrow ? 'Tomorrow' : row.weekdayName}</strong>
+                <span className="text-xs text-stone-600">{row.displayDate}</span>
+              </div>
+              <p className="text-sm font-medium">Cook · {row.cook?.name ?? 'Unassigned'}{row.isOverride ? ' (swapped)' : ''}</p>
+              <dl><dt>Lunch</dt><dd>{row.lunch}</dd><dt>Dinner</dt><dd>{row.dinner}</dd></dl>
+              <button type="button" onClick={() => onOpenMethod(row.dayKey, row.cook?.name)}
+                className="fm-btn-secondary rounded-lg px-3 py-2 text-sm">View recipe</button>
+            </li>
+          ))}
+        </ul>
+        <div className="hidden sm:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-[#E7DEC9] text-xs font-medium text-stone-500 bg-[#F5EFE1]">

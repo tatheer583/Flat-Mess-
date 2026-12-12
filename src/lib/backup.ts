@@ -1,4 +1,5 @@
 import { getTodayIso } from './dates.ts';
+import { isCookingPauseHistory } from './rota.ts';
 import { roundMoney } from './expenses.ts';
 import { createInitialMessState } from './seed.ts';
 import {
@@ -166,7 +167,11 @@ export function parseWorkspaceBackup(
       ? rc.afternoonTime
       : fallback.reminderConfig.afternoonTime;
 
+  if (candidate.cookingPauses !== undefined && !isCookingPauseHistory(candidate.cookingPauses)) {
+    return { ok: false, error: 'Backup contains invalid cooking availability.' };
+  }
   const restored: MessState = {
+    ...(candidate.cookingPauses && { cookingPauses: candidate.cookingPauses }),
     flatName:
       typeof candidate.flatName === 'string' && candidate.flatName.trim()
         ? candidate.flatName.trim().slice(0, 80)

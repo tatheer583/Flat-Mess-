@@ -74,6 +74,7 @@ export function buildMessAssistantPrompt(params: {
     state.rotaStartDate,
     todayIso,
     state.cookOverrides,
+    state.cookingPauses,
   );
   const sevenDayRota = getSevenDayRota(
     state.flatmates,
@@ -81,6 +82,7 @@ export function buildMessAssistantPrompt(params: {
     todayIso,
     state.weeklyMenu,
     state.cookOverrides,
+    state.cookingPauses,
   );
   const tomorrowRota = sevenDayRota[1];
 
@@ -414,6 +416,7 @@ export function generateLocalMessReply(params: {
     todayIso,
     state.weeklyMenu,
     state.cookOverrides,
+    state.cookingPauses,
   );
   const todayEntry = rota[0];
   const tomorrowEntry = rota[1];
@@ -423,6 +426,7 @@ export function generateLocalMessReply(params: {
     state.rotaStartDate,
     todayIso,
     state.cookOverrides,
+    state.cookingPauses,
   );
   const todayCookName = todayCook.cook?.name ?? 'Unassigned';
 

@@ -234,7 +234,7 @@ export function DishMethodModal({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.98, y: 6 }}
             transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 w-full max-w-3xl max-h-[90vh] bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl shadow-xl flex flex-col overflow-hidden"
+            className="relative z-10 w-full max-w-3xl max-h-[90dvh] bg-[#FFFDF9] border border-[#E7DEC9] rounded-2xl shadow-xl flex flex-col overflow-hidden"
           >
             {/* Header */}
             <div className="px-5 sm:px-6 py-4 border-b border-[#E7DEC9] bg-[#F5EFE1]/65 flex items-start justify-between gap-4">
