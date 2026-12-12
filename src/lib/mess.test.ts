@@ -18,6 +18,23 @@ import { getDueReminderSlots } from './scheduler';
 import { createInitialMessState, DEFAULT_FLATMATES, DEFAULT_WEEKLY_MENU } from './seed';
 import type { Expense, SettlementPayment } from './types';
 
+test('pausing a cook advances the rota until they resume', () => {
+  const people = DEFAULT_FLATMATES.slice(0, 3);
+  const [a, b, c] = people.map(person => person.id);
+  const history = {
+    '2026-03-02': { [b]: true },
+    '2026-03-05': { [b]: false },
+  };
+  const cook = (date: string, swaps = {}) =>
+    getCookForDate(people, '2026-03-01', date, swaps, history).cook?.id;
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map(day => cook(`2026-03-0${day}`)),
+    [a, c, a, c, a, b, c]);
+  assert.equal(cook('2026-03-02', { '2026-03-02': b }), c);
+  assert.equal(cook('2026-03-02', { '2026-03-02': a }), a);
+  const allPaused = { '2026-03-01': { [a]: true, [b]: true, [c]: true } };
+  assert.equal(getCookForDate(people, '2026-03-01', '2026-03-02', {}, allPaused).cook, null);
+});
+
 test('ISO date arithmetic works cleanly across month and leap boundaries', () => {
   assert.equal(addDaysIso('2026-02-28', 1), '2026-03-01');
   assert.equal(addDaysIso('2024-02-28', 1), '2024-02-29');

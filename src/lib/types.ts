@@ -111,6 +111,8 @@ export interface GroupInviteConfig {
   rotatedAt?: string;
 }
 
+export type CookingPauses = Record<string, Record<string, boolean>>;
+
 export interface Flatmate {
   id: string;
   name: string;
@@ -235,6 +237,7 @@ export interface MessState {
   monthlyBudgetLimit: number;
   flatmates: Flatmate[];
   rotaStartDate: string; // YYYY-MM-DD
+  cookingPauses?: CookingPauses; // effective date -> flatmate ID -> paused
   cookOverrides: Record<string, string>; // YYYY-MM-DD -> flatmateId
   mealAttendance?: MealAttendanceMap;
   weeklyMenu: DayMenu[];

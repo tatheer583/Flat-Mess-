@@ -20,10 +20,13 @@ import { DEFAULT_DAY_IMAGE, resolveDishImageUrl } from '../lib/dishImages';
 import { triggerTextFileDownload } from '../lib/export';
 import { getDefaultMethodForDish, resolveDishMethod } from '../lib/recipes';
 import type { DayKey, DayMenu, Flatmate, MessState } from '../lib/types';
+import { isCookingPaused } from '../lib/rota';
 import { DishImage } from './DishImage';
 
 interface MenuRotaViewProps {
   state: MessState;
+  todayIso: string;
+  onCookingPause: (id: string, paused: boolean) => Promise<void>;
   isAdmin?: boolean;
   onSaveMenuAndSettings: (patch: {
     flatName: string;
@@ -41,6 +44,8 @@ interface MenuRotaViewProps {
 
 export function MenuRotaView({
   state,
+  todayIso,
+  onCookingPause,
   isAdmin = true,
   onSaveMenuAndSettings,
   onResetToSample,
@@ -493,18 +498,37 @@ export function MenuRotaView({
 
             <div className="border-t border-[#E7DEC9] pt-4 space-y-2.5">
               <div className="text-xs font-medium text-stone-700">
-                Rotation sequence
+                Cooking availability
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-xs text-stone-600">Pause or resume a cook here. Changes take effect today and keep everyone in shared expenses.</p>
+                {state.flatmates.map(person => {
+                  const paused = isCookingPaused(state.cookingPauses, person.id, todayIso);
+                  return (
+                    <div key={person.id} className="fm-availability-row">
+                      <div className="min-w-0"><strong className="block break-words">{person.name}</strong><span className="text-xs text-stone-600">{paused ? 'Paused' : 'In rotation'}</span></div>
+                      {isAdmin && <button type="button" className="fm-btn-secondary rounded-lg px-3 py-1.5"
+                        aria-label={`${paused ? 'Resume' : 'Pause'} cooking for ${person.name}`}
+                        onClick={() => void onCookingPause(person.id, !paused)}>
+                        {paused ? 'Resume' : 'Pause'}
+                      </button>}
+                    </div>
+                  );
+                })}
               </div>
 
               {memberError ? (
                 <p className="text-xs text-red-700">{memberError}</p>
               ) : null}
 
+              {isAdmin && <details className="fm-roster-editor">
+                <summary>Edit names, numbers and turn order</summary>
               <div className="divide-y divide-[#E7DEC9] border border-[#E7DEC9] rounded-xl overflow-hidden">
                 {flatmates.map((f, index) => (
                   <div
                     key={f.id}
-                    className="px-3 py-2.5 flex items-center gap-2 bg-[#FFFDF9]"
+                    className="fm-roster-row px-3 py-2.5 flex items-center gap-2 bg-[#FFFDF9]"
                   >
                     <span className="w-5 text-xs font-mono tabular-nums text-stone-400 shrink-0">
                       {index + 1}.
@@ -528,7 +552,7 @@ export function MenuRotaView({
                       />
                     </div>
 
-                    <div className="flex items-center gap-0.5 shrink-0">
+                    <div className="fm-roster-actions flex items-center gap-0.5 shrink-0">
                       <button
                         type="button"
                         disabled={index === 0}
@@ -559,10 +583,11 @@ export function MenuRotaView({
                   </div>
                 ))}
               </div>
+              </details>}
             </div>
 
             {/* Add Flatmate Row */}
-            <div className="pt-2 border-t border-[#E7DEC9] space-y-2">
+            {isAdmin && <div className="pt-2 border-t border-[#E7DEC9] space-y-2">
               <span className="block text-xs font-medium text-stone-700">
                 Add flatmate to rota
               </span>
@@ -592,7 +617,7 @@ export function MenuRotaView({
                   <span>Add</span>
                 </button>
               </div>
-            </div>
+            </div>}
 
             {/* Workspace Backup & Restore */}
             <div className="pt-4 border-t border-[#E7DEC9] space-y-2.5">

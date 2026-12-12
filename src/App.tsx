@@ -115,6 +115,7 @@ import {
   updateExpenseInFirestore,
   updateGroupMemberInFirestore,
   updateInviteConfigInFirestore,
+  setCookingPaused,
   updateWorkspaceInFirestore,
   type WorkspaceSyncStatus,
 } from './lib/firestoreSync';
@@ -194,6 +195,9 @@ export default function App() {
   const [todayIso, setTodayIso] = useState(() => getTodayIso());
   const [theme, setTheme] = useState<AppTheme>(() => loadSavedTheme());
   const [activeTab, setActiveTab] = useState<ActiveTab>('today');
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [activeTab]);
 
   useEffect(() => {
     applyThemeToDocument(theme);
@@ -749,6 +753,7 @@ export default function App() {
     flatId: string;
     inviteCode: string;
     displayName: string;
+    existingAccount?: boolean;
     identifier?: string;
     password?: string;
   }) => {
@@ -766,16 +771,17 @@ export default function App() {
           setAuthError(parsed.error);
           return;
         }
-        const cred = await createUserWithEmailAndPassword(
+        const authenticate = params.existingAccount ? signInWithEmailAndPassword : createUserWithEmailAndPassword;
+        const cred = await authenticate(
           auth,
           parsed.email,
           params.password ?? '',
         );
         targetUser = cred.user;
         username = parsed.username;
-        await updateProfile(targetUser, {
-          displayName: params.displayName,
-        }).catch(() => {});
+        if (!params.existingAccount) {
+          await updateProfile(targetUser, { displayName: params.displayName }).catch(() => {});
+        }
       }
 
       await joinFlatGroupInFirestore({
@@ -794,7 +800,9 @@ export default function App() {
       setRevokedFlatId(undefined);
       setSessionRefreshNonce((n) => n + 1);
     } catch (err) {
-      setAuthError(formatAuthErrorMessage(err));
+      setAuthError(err && typeof err === 'object' && 'code' in err && err.code === 'auth/email-already-in-use'
+        ? 'That login is already registered. If it is yours, select “I already have a login” and enter your existing password. Otherwise choose a different username.'
+        : formatAuthErrorMessage(err));
     } finally {
       setAuthBusy(false);
     }
@@ -1683,17 +1691,17 @@ export default function App() {
             <button
               type="button"
               onClick={() => navigateToTab('today')}
-              className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-stone-900 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4D3E]"
+              className="min-w-0 inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-stone-900 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4D3E]"
             >
               <span className="w-8 h-8 rounded-xl fm-btn-primary inline-flex items-center justify-center shrink-0">
                 <UtensilsCrossed className="w-4 h-4 text-white" aria-hidden="true" />
               </span>
-              <span>{state.flatName || 'Ghareeb Khana Mess'}</span>
+              <span className="truncate">{state.flatName || 'Ghareeb Khana Mess'}</span>
             </button>
 
             <nav
               aria-label="Primary navigation"
-              className="hidden md:flex items-center gap-1"
+              className="hidden xl:flex items-center gap-1"
             >
               {navItems.map((item) => {
                 const isActive = activeTab === item.id;
@@ -1750,7 +1758,7 @@ export default function App() {
                   }`}
                   aria-hidden="true"
                 />
-                <span className="max-w-[96px] truncate">
+                <span className="max-w-[60px] sm:max-w-[96px] truncate">
                   {currentMember.displayName.split(' ')[0]}
                 </span>
                 {isAdmin ? (
@@ -1766,7 +1774,7 @@ export default function App() {
                 onClick={() => void handleSignOut()}
                 title="Sign out"
                 aria-label="Sign out"
-                className="p-2 rounded-xl fm-btn-secondary text-stone-600 hover:text-stone-900 cursor-pointer disabled:opacity-50"
+                className="hidden sm:inline-flex p-2 rounded-xl fm-btn-secondary text-stone-600 hover:text-stone-900 cursor-pointer disabled:opacity-50"
               >
                 <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
@@ -1784,43 +1792,13 @@ export default function App() {
             </div>
           </div>
 
-          {/* Mobile navigation row */}
-          <nav
-            aria-label="Mobile navigation"
-            className="md:hidden border-t border-[#EDE4D1] bg-[#FFFDF9]/95 overflow-x-auto"
-          >
-            <div className="px-4 py-1.5 flex items-center justify-between gap-2 min-w-max">
-              <div className="flex items-center gap-1.5">
-                {navItems.map((item) => {
-                  const isActive = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => navigateToTab(item.id)}
-                      aria-current={isActive ? 'page' : undefined}
-                      className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        isActive
-                          ? 'bg-[#1B4D3E] text-white shadow-2xs'
-                          : 'text-stone-600 hover:bg-[#F5EFE1]'
-                      }`}
-                    >
-                      {item.id === 'admin' ? (
-                        <Lock className="w-3 h-3" aria-hidden="true" />
-                      ) : null}
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="sm:hidden shrink-0 pl-2">
-                <ThemeSwitcher
-                  theme={theme}
-                  onChange={handleChangeTheme}
-                  compact
-                />
-              </div>
-            </div>
+          <nav aria-label="Workspace navigation" className="fm-compact-nav xl:hidden">
+            <label htmlFor="workspace-destination">Go to</label>
+            <select id="workspace-destination" value={activeTab}
+              onChange={event => navigateToTab(event.target.value as ActiveTab)}>
+              {navItems.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </select>
+            <div className="sm:hidden"><ThemeSwitcher theme={theme} onChange={handleChangeTheme} compact /></div>
           </nav>
         </header>
 
@@ -1977,6 +1955,13 @@ export default function App() {
 
             {activeTab === 'menu' ? (
               <MenuRotaView
+                todayIso={todayIso}
+                onCookingPause={async (id, paused) => {
+                  if (activeFlatId && isAdmin) await runOfflineSafeWrite(
+                    () => setCookingPaused(activeFlatId, id, todayIso, paused),
+                    "Could not update cooking availability.",
+                  );
+                }}
                 state={state}
                 isAdmin={isAdmin}
                 onSaveMenuAndSettings={handleSaveMenuAndSettings}

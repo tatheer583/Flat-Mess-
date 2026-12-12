@@ -46,6 +46,7 @@ interface LoginViewProps {
     flatId: string;
     inviteCode: string;
     displayName: string;
+    existingAccount?: boolean;
     identifier?: string;
     password?: string;
   }) => Promise<void>;
@@ -106,6 +107,7 @@ export function LoginView({
   const [joinInviteCode, setJoinInviteCode] = useState('');
   const [joinDisplayName, setJoinDisplayName] = useState('');
   const [joinLoginId, setJoinLoginId] = useState('');
+  const [existingAccount, setExistingAccount] = useState(false);
   const [joinPassword, setJoinPassword] = useState('');
   const [joinConfirmPassword, setJoinConfirmPassword] = useState('');
   const [showJoinPwd, setShowJoinPwd] = useState(false);
@@ -195,11 +197,11 @@ export function LoginView({
         return;
       }
       const pwdCheck = validatePasswordStrength(joinPassword);
-      if (!pwdCheck.valid) {
+      if (!existingAccount && !pwdCheck.valid) {
         setLocalError(pwdCheck.error || 'Choose a stronger password.');
         return;
       }
-      if (joinPassword !== joinConfirmPassword) {
+      if (!existingAccount && joinPassword !== joinConfirmPassword) {
         setLocalError('Passwords do not match.');
         return;
       }
@@ -209,6 +211,7 @@ export function LoginView({
         displayName: joinDisplayName.trim(),
         identifier: joinLoginId,
         password: joinPassword,
+        existingAccount,
       });
       return;
     }
@@ -291,37 +294,34 @@ export function LoginView({
   const authActionsDisabled = busy || firebaseConfigStatus.productionDemoBlocked;
 
   return (
-    <div className="min-h-screen text-stone-900 flex flex-col justify-center px-4 py-10">
+    <div className="fm-login min-h-screen text-stone-900 flex flex-col justify-center px-4 py-5 sm:py-10">
       {onChangeTheme ? (
-        <div className="w-full max-w-4xl mx-auto flex justify-end mb-6">
+        <div className="w-full max-w-4xl mx-auto flex justify-end mb-3 lg:mb-6">
           <ThemeSwitcher theme={theme} onChange={onChangeTheme} />
         </div>
       ) : null}
-      <div className="w-full max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+      <div className="w-full max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-10 items-center">
         {/* Left: Clean Editorial Brand Panel */}
         <motion.section
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.22 }}
-          className="lg:col-span-5 space-y-6"
+          className="lg:col-span-5 space-y-3 lg:space-y-6"
         >
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl fm-btn-primary flex items-center justify-center shrink-0">
               <UtensilsCrossed className="w-5 h-5 text-white" aria-hidden="true" />
             </div>
             <div>
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#1B4D3E]">
-                <Lock className="w-3 h-3" aria-hidden="true" />
-                <span>Private Flat</span>
-              </span>
-              <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-900 leading-none">
+
+              <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-stone-900 leading-none">
                 Ghareeb Khana Mess
               </h1>
             </div>
           </div>
 
           <p className="text-sm sm:text-base text-stone-600 leading-relaxed max-w-sm">
-            Cooking turns, daily menu, groceries, and shared monthly bills — all in one private place.
+            Plan meals, check your cooking turn, and split household expenses.
           </p>
 
           {firebaseConfigStatus.hasPartialEnvConfig ? (
@@ -399,6 +399,13 @@ export function LoginView({
               </div>
             ) : null}
 
+            {stage === 'signedOut' && mode !== 'create' && (
+              <div className="fm-entry-choice" role="group" aria-label="Account access">
+                <button type="button" aria-pressed={mode === 'signin'} disabled={busy} onClick={() => switchMode('signin')}>Sign in</button>
+                <button type="button" aria-pressed={mode === 'join'} disabled={busy} onClick={() => switchMode('join')}>Join with invite</button>
+              </div>
+            )}
+
             {notice ? (
               <div
                 role="status"
@@ -424,10 +431,10 @@ export function LoginView({
               <form onSubmit={(e) => void handleSubmitSignIn(e)} className="space-y-4">
                 <div className="space-y-1">
                   <h2 className="text-xl font-bold text-stone-900">
-                    Welcome back
+                    Member sign-in
                   </h2>
                   <p className="text-xs text-stone-500">
-                    Sign in with the unique username and password from your Flat Admin.
+                    Use your member username or email and your password.
                   </p>
                 </div>
 
@@ -436,7 +443,7 @@ export function LoginView({
                     htmlFor="member-login-id"
                     className="block text-xs font-medium text-stone-700"
                   >
-                    Username
+                    Username or email
                   </label>
                   <input
                     id="member-login-id"
@@ -504,13 +511,7 @@ export function LoginView({
                 </button>
 
                 <div className="pt-4 border-t border-[#EDE4D1] flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500">
-                  <button
-                    type="button"
-                    onClick={() => switchMode('join')}
-                    className="text-[#1B4D3E] font-medium hover:underline cursor-pointer"
-                  >
-                    Have an invite code?
-                  </button>
+
                   <button
                     type="button"
                     disabled={authActionsDisabled}
@@ -532,19 +533,10 @@ export function LoginView({
                       Join Your Flat
                     </h2>
                     <p className="text-xs text-stone-500">
-                      Enter the Group ID and invite code from your Admin.
+                      Use the group ID and invite passcode your flat admin sent you.
                     </p>
                   </div>
-                  {stage === 'signedOut' ? (
-                    <button
-                      type="button"
-                      onClick={() => switchMode('signin')}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-[#1B4D3E] hover:underline shrink-0 cursor-pointer"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Back to Login</span>
-                    </button>
-                  ) : null}
+
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -606,11 +598,16 @@ export function LoginView({
                 {stage === 'signedOut' ? (
                   <>
                     <div className="space-y-1">
+                      <label className="flex items-center gap-2 text-sm">
+                        <input type="checkbox" checked={existingAccount} disabled={busy}
+                          onChange={e => { setExistingAccount(e.target.checked); setJoinPassword(''); setJoinConfirmPassword(''); setLocalError(''); onClearError(); }} />
+                        I already have a login
+                      </label>
                       <label
                         htmlFor="join-login-id"
                         className="block text-xs font-medium text-stone-700"
                       >
-                        Choose Your Username (Login Name)
+                        {existingAccount ? 'Your Login Name or Email' : 'Choose Your Username (Login Name)'}
                       </label>
                       <input
                         id="join-login-id"
@@ -630,15 +627,15 @@ export function LoginView({
                           htmlFor="join-password"
                           className="block text-xs font-medium text-stone-700"
                         >
-                          Create Password
+                          {existingAccount ? 'Your Existing Password' : 'Create Password'}
                         </label>
                         <div className="relative">
                           <input
                             id="join-password"
                             type={showJoinPwd ? 'text' : 'password'}
-                            autoComplete="new-password"
+                            autoComplete={existingAccount ? "current-password" : "new-password"}
                             required
-                            placeholder="Min 8 chars, letters + numbers"
+                            placeholder={existingAccount ? "Enter your current password" : "Min 8 chars, letters + numbers"}
                             value={joinPassword}
                             onChange={(e) => setJoinPassword(e.target.value)}
                             className="w-full rounded-xl border border-[#E7DEC9] bg-[#F5EFE1] pl-3 pr-9 py-2 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
@@ -658,7 +655,7 @@ export function LoginView({
                         </div>
                       </div>
 
-                      <div className="space-y-1">
+                      {!existingAccount && <div className="space-y-1">
                         <label
                           htmlFor="join-confirm-password"
                           className="block text-xs font-medium text-stone-700"
@@ -675,10 +672,10 @@ export function LoginView({
                           onChange={(e) => setJoinConfirmPassword(e.target.value)}
                           className="w-full rounded-xl border border-[#E7DEC9] bg-[#F5EFE1] px-3 py-2 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
                         />
-                      </div>
+                      </div>}
                     </div>
 
-                    {joinPassword ? (
+                    {!existingAccount && joinPassword ? (
                       <PasswordStrengthBar
                         score={passwordStrength.score}
                         label={passwordStrength.label}
@@ -693,7 +690,7 @@ export function LoginView({
                   className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#1B4D3E] text-white py-2.5 px-4 text-sm font-semibold hover:bg-[#143B2F] transition-colors disabled:opacity-60 cursor-pointer min-h-[44px]"
                 >
                   <UserPlus className="w-4 h-4" aria-hidden="true" />
-                  <span>{busy ? 'Verifying invite...' : 'Activate & Enter Flat'}</span>
+                  <span>{busy ? 'Verifying invite...' : 'Join flat'}</span>
                 </button>
               </form>
             ) : null}
