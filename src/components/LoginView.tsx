@@ -49,7 +49,7 @@ interface LoginViewProps {
     existingAccount?: boolean;
     identifier?: string;
     password?: string;
-  }) => Promise<void>;
+  }) => Promise<void | 'existing-login'>;
   onCreateGroup: (params: {
     flatName: string;
     flatId: string;
@@ -172,6 +172,15 @@ export function LoginView({
     });
   };
 
+  const switchJoinAccount = (existing: boolean) => {
+    setExistingAccount(existing);
+    setJoinPassword('');
+    setJoinConfirmPassword('');
+    setShowJoinPwd(false);
+    setLocalError('');
+    onClearError();
+  };
+
   const handleSubmitJoin = async (e: FormEvent) => {
     e.preventDefault();
     setLocalError('');
@@ -207,7 +216,7 @@ export function LoginView({
         setLocalError('Passwords do not match.');
         return;
       }
-      await onJoinGroup({
+      const result = await onJoinGroup({
         flatId: cleanFlatId,
         inviteCode: cleanCode,
         displayName: joinDisplayName.trim(),
@@ -215,6 +224,11 @@ export function LoginView({
         password: joinPassword,
         existingAccount,
       });
+      if (result === 'existing-login') {
+        switchJoinAccount(true);
+        setLocalError('This login is already registered. Enter your current Flat Mess password to join, or choose a different login.');
+        document.getElementById('join-password')?.focus();
+      }
       return;
     }
 
@@ -280,16 +294,16 @@ export function LoginView({
     });
   };
 
-  const handleResetPasswordClick = async () => {
+  const handleResetPasswordClick = async (identifier: string) => {
     setLocalError('');
     onClearError();
-    if (!loginId.includes('@')) {
+    if (!identifier.includes('@')) {
       setLocalError(
         'Password reset emails work for accounts using a real email. For short group usernames, contact your Flat Admin.',
       );
       return;
     }
-    await onSendPasswordReset(loginId);
+    await onSendPasswordReset(identifier);
   };
 
   const combinedError = localError || error;
@@ -471,7 +485,7 @@ export function LoginView({
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void handleResetPasswordClick()}
+                      onClick={() => void handleResetPasswordClick(loginId)}
                       className="text-xs font-medium text-[#1B4D3E] hover:underline cursor-pointer"
                     >
                       Forgot?
@@ -602,7 +616,7 @@ export function LoginView({
                     <div className="space-y-1">
                       <label className="flex items-center gap-2 text-sm">
                         <input type="checkbox" checked={existingAccount} disabled={busy}
-                          onChange={e => { setExistingAccount(e.target.checked); setJoinPassword(''); setJoinConfirmPassword(''); setLocalError(''); onClearError(); }} />
+                          onChange={e => switchJoinAccount(e.target.checked)} />
                         I already have a login
                       </label>
                       <label
@@ -617,6 +631,7 @@ export function LoginView({
                         autoComplete="username"
                         required
                         placeholder="e.g. waqar (lowercase, no spaces)"
+                        disabled={busy}
                         value={joinLoginId}
                         onChange={(e) => setJoinLoginId(e.target.value)}
                         className="w-full rounded-xl border border-[#E7DEC9] bg-[#F5EFE1] px-3.5 py-2 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]"
@@ -677,6 +692,21 @@ export function LoginView({
                       </div>}
                     </div>
 
+                    {existingAccount && (
+                      joinLoginId.includes('@') ? (
+                        <button
+                          type="button"
+                          disabled={authActionsDisabled}
+                          onClick={() => void handleResetPasswordClick(joinLoginId)}
+                          className="text-sm font-semibold underline cursor-pointer disabled:opacity-60"
+                        >
+                          Email me a password reset link
+                        </button>
+                      ) : (
+                        <p className="text-xs text-stone-600">Forgot your username password? Ask your flat admin for help.</p>
+                      )
+                    )}
+
                     {!existingAccount && joinPassword ? (
                       <PasswordStrengthBar
                         score={passwordStrength.score}
@@ -692,7 +722,7 @@ export function LoginView({
                   className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#1B4D3E] text-white py-2.5 px-4 text-sm font-semibold hover:bg-[#143B2F] transition-colors disabled:opacity-60 cursor-pointer min-h-[44px]"
                 >
                   <UserPlus className="w-4 h-4" aria-hidden="true" />
-                  <span>{busy ? 'Verifying invite...' : 'Join flat'}</span>
+                  <span>{busy ? 'Please wait...' : stage === 'signedOut' && existingAccount ? 'Sign in and join flat' : 'Join flat'}</span>
                 </button>
               </form>
             ) : null}

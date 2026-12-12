@@ -783,9 +783,11 @@ export default function App() {
       setRevokedFlatId(undefined);
       setSessionRefreshNonce((n) => n + 1);
     } catch (err) {
-      setAuthError(err && typeof err === 'object' && 'code' in err && err.code === 'auth/email-already-in-use'
-        ? 'That login is already registered. If it is yours, select “I already have a login” and enter your existing password. Otherwise choose a different username.'
-        : formatAuthErrorMessage(err));
+      if (!params.existingAccount && err && typeof err === 'object' &&
+          'code' in err && err.code === 'auth/email-already-in-use') {
+        return 'existing-login' as const;
+      }
+      setAuthError(formatAuthErrorMessage(err));
     } finally {
       setAuthBusy(false);
     }
