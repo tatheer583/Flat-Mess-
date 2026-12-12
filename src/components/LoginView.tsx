@@ -63,6 +63,16 @@ interface LoginViewProps {
 
 type AuthMode = 'signin' | 'join' | 'create';
 
+// Password managers can update the inputs without firing React's change events.
+function readLoginFields(form: HTMLFormElement) {
+  const fields = new FormData(form);
+  return {
+    identifier: String(fields.get('username') ?? ''),
+    password: String(fields.get('password') ?? ''),
+    confirmation: String(fields.get('confirmPassword') ?? ''),
+  };
+}
+
 function readInitialJoinParam(): string {
   if (typeof window === 'undefined') return '';
   try {
@@ -152,24 +162,24 @@ export function LoginView({
     }
   };
 
-  const handleSubmitSignIn = async (e: FormEvent) => {
+  const handleSubmitSignIn = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const { identifier, password } = readLoginFields(e.currentTarget);
+    setLoginId(identifier);
+    setLoginPassword(password);
     setLocalError('');
     onClearError();
 
-    const parsed = loginIdentifierToAuthEmail(loginId);
+    const parsed = loginIdentifierToAuthEmail(identifier);
     if (!parsed.ok) {
       setLocalError(parsed.error);
       return;
     }
-    if (!loginPassword) {
+    if (!password) {
       setLocalError('Enter your password.');
       return;
     }
-    await onSignInWithPassword({
-      identifier: loginId,
-      password: loginPassword,
-    });
+    await onSignInWithPassword({ identifier, password });
   };
 
   const switchJoinAccount = (existing: boolean) => {
@@ -181,7 +191,7 @@ export function LoginView({
     onClearError();
   };
 
-  const handleSubmitJoin = async (e: FormEvent) => {
+  const handleSubmitJoin = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setLocalError('');
     onClearError();
@@ -202,17 +212,21 @@ export function LoginView({
     }
 
     if (stage === 'signedOut') {
-      const parsed = loginIdentifierToAuthEmail(joinLoginId);
+      const { identifier, password, confirmation } = readLoginFields(e.currentTarget);
+      setJoinLoginId(identifier);
+      setJoinPassword(password);
+      setJoinConfirmPassword(confirmation);
+      const parsed = loginIdentifierToAuthEmail(identifier);
       if (!parsed.ok) {
         setLocalError(parsed.error);
         return;
       }
-      const pwdCheck = validatePasswordStrength(joinPassword);
+      const pwdCheck = validatePasswordStrength(password);
       if (!existingAccount && !pwdCheck.valid) {
         setLocalError(pwdCheck.error || 'Choose a stronger password.');
         return;
       }
-      if (!existingAccount && joinPassword !== joinConfirmPassword) {
+      if (!existingAccount && password !== confirmation) {
         setLocalError('Passwords do not match.');
         return;
       }
@@ -220,8 +234,8 @@ export function LoginView({
         flatId: cleanFlatId,
         inviteCode: cleanCode,
         displayName: joinDisplayName.trim(),
-        identifier: joinLoginId,
-        password: joinPassword,
+        identifier,
+        password,
         existingAccount,
       });
       if (result === 'existing-login') {
@@ -463,12 +477,16 @@ export function LoginView({
                   </label>
                   <input
                     id="member-login-id"
+                    name="username"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     type="text"
                     autoComplete="username"
                     autoFocus
                     required
                     placeholder="e.g. tatheer"
-                    value={loginId}
+                    defaultValue={loginId}
                     onChange={(e) => setLoginId(e.target.value)}
                     className="w-full rounded-xl fm-input px-3.5 py-2.5 text-sm placeholder:text-stone-400"
                   />
@@ -485,7 +503,7 @@ export function LoginView({
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void handleResetPasswordClick(loginId)}
+                      onClick={(e) => void handleResetPasswordClick(readLoginFields(e.currentTarget.form!).identifier)}
                       className="text-xs font-medium text-[#1B4D3E] hover:underline cursor-pointer"
                     >
                       Forgot?
@@ -494,11 +512,15 @@ export function LoginView({
                   <div className="relative">
                     <input
                       id="member-login-password"
+                      name="password"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       type={showLoginPwd ? 'text' : 'password'}
                       autoComplete="current-password"
                       required
                       placeholder="Enter your password"
-                      value={loginPassword}
+                      defaultValue={loginPassword}
                       onChange={(e) => setLoginPassword(e.target.value)}
                       className="w-full rounded-xl fm-input pl-3.5 pr-11 py-2.5 text-sm placeholder:text-stone-400"
                     />
@@ -627,6 +649,10 @@ export function LoginView({
                       </label>
                       <input
                         id="join-login-id"
+                        name="username"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
                         type="text"
                         autoComplete="username"
                         required
@@ -649,6 +675,10 @@ export function LoginView({
                         <div className="relative">
                           <input
                             id="join-password"
+                            name="password"
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            spellCheck={false}
                             type={showJoinPwd ? 'text' : 'password'}
                             autoComplete={existingAccount ? "current-password" : "new-password"}
                             required
@@ -681,6 +711,7 @@ export function LoginView({
                         </label>
                         <input
                           id="join-confirm-password"
+                          name="confirmPassword"
                           type={showJoinPwd ? 'text' : 'password'}
                           autoComplete="new-password"
                           required
@@ -697,7 +728,7 @@ export function LoginView({
                         <button
                           type="button"
                           disabled={authActionsDisabled}
-                          onClick={() => void handleResetPasswordClick(joinLoginId)}
+                          onClick={(e) => void handleResetPasswordClick(readLoginFields(e.currentTarget.form!).identifier)}
                           className="text-sm font-semibold underline cursor-pointer disabled:opacity-60"
                         >
                           Email me a password reset link
